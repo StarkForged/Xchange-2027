@@ -213,6 +213,11 @@ const userSchema = new mongoose.Schema(
 
 userSchema.pre('save', async function () {
   if (!this.isModified('password')) return
+  // Set by authFlow.service.js when promoting a PendingRegistration to a
+  // real User — that password is already bcrypt-hashed, so hashing it again
+  // here would corrupt it and lock the user out. Never set this flag for a
+  // plain-text password.
+  if (this.$locals?.skipPasswordHash) return
   const salt = await bcrypt.genSalt(10)
   this.password = await bcrypt.hash(this.password, salt)
 })

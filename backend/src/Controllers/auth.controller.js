@@ -1,7 +1,7 @@
-const User = require('../Models/User')
 const ApiError = require('../Utils/ApiError')
 const generateToken = require('../Utils/generateToken')
-const { recalculateTrust } = require('../Services/trustEngine')
+const authFlow = require('../Services/authFlow.service')
+const User = require('../Models/User')
 
 const sanitizeUser = (user) => ({
   _id: user._id,
@@ -13,7 +13,8 @@ const sanitizeUser = (user) => ({
   createdAt: user.createdAt,
 })
 
-// POST /api/auth/register
+// ── POST /api/auth/register  (Phase 11A — starts the OTP flow, does NOT
+// create a User yet; see verifyRegisterOtp for the only place that happens) ──
 exports.registerUser = async (req, res, next) => {
   try {
     const { name, email, password, role } = req.body
@@ -21,24 +22,41 @@ exports.registerUser = async (req, res, next) => {
     if (!name || !email || !password) {
       throw new ApiError(400, 'Name, email and password are required')
     }
-
-    const existing = await User.findOne({ email: email.toLowerCase() })
-    if (existing) {
-      throw new ApiError(409, 'Email already exists')
+    if (password.length < 6) {
+      throw new ApiError(400, 'Password must be at least 6 characters')
     }
 
-    const user = await User.create({
-      name,
-      email,
-      password,
-      role: role === 'admin' ? 'buyer' : (role || 'buyer'),
+    const result = await authFlow.initiateRegistration({ name, email, password, role })
+
+    res.status(200).json({
+      message: 'Verification code sent to your email',
+      ...result,
     })
+  } catch (err) {
+    next(err)
+  }
+}
 
-    // Seed the Trust Framework state immediately (Identity pillar picks up
-    // the default emailVerified=true right away instead of waiting for the
-    // first profile fetch).
-    await recalculateTrust(user, { trigger: 'account_created' })
+// ── POST /api/auth/register/resend-otp ───────────────────────────────────────
+exports.resendRegisterOtp = async (req, res, next) => {
+  try {
+    const { email } = req.body
+    if (!email) throw new ApiError(400, 'Email is required')
 
+    const result = await authFlow.resendRegistrationOtp({ email })
+    res.json({ message: 'Verification code resent', ...result })
+  } catch (err) {
+    next(err)
+  }
+}
+
+// ── POST /api/auth/register/verify-otp — the ONLY place a User is created ───
+exports.verifyRegisterOtp = async (req, res, next) => {
+  try {
+    const { email, otp } = req.body
+    if (!email || !otp) throw new ApiError(400, 'Email and code are required')
+
+    const user = await authFlow.verifyRegistrationOtp({ email, code: otp })
     const token = generateToken(user._id)
 
     res.status(201).json({
@@ -51,7 +69,7 @@ exports.registerUser = async (req, res, next) => {
   }
 }
 
-// POST /api/auth/login
+// ── POST /api/auth/login  (unchanged) ────────────────────────────────────────
 exports.loginUser = async (req, res, next) => {
   try {
     const { email, password } = req.body
