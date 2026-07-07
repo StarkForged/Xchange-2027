@@ -1,11 +1,25 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import useAuthStore from '../../store/auth.Store'
-import { registerUser } from "../../features/auth/auth.service";
+import { registerUser, resendRegisterOtp, verifyRegisterOtp } from '../../features/auth/auth.service'
+import AuthShell from '../../components/auth/AuthShell'
+import StepProgress from '../../components/auth/StepProgress'
+import OtpVerificationStep from '../../components/auth/OtpVerificationStep'
+import AuthSuccessScreen from '../../components/auth/AuthSuccessScreen'
+import { getSendCodeErrorMessage } from '../../utils/otpErrors'
+
 const ROLES = [
   { value: 'buyer', label: 'Buyer', desc: 'Browse and buy items' },
   { value: 'seller', label: 'Seller', desc: 'List and sell items' },
 ]
+
+const STEPS = ['Details', 'Verify', 'Done']
+
+// Matches the backend's documented OTP contract (Phase 11A): 10-minute
+// expiry, 60-second resend cooldown. The resend endpoint doesn't echo these
+// back, so the frontend applies the same known constants for its timers.
+const OTP_EXPIRY_MINUTES = 10
+const RESEND_COOLDOWN_SECONDS = 60
 
 const validate = ({ name, email, password }) => {
   const errors = {}
@@ -19,10 +33,13 @@ const validate = ({ name, email, password }) => {
 }
 
 export default function RegisterPage() {
+  const [step, setStep] = useState('form') // 'form' | 'otp' | 'success'
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'buyer' })
   const [errors, setErrors] = useState({})
   const [apiError, setApiError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [timers, setTimers] = useState({ otpExpiresAt: null, resendAvailableAt: null })
+  const [pendingUser, setPendingUser] = useState(null)
 
   const { setAuth } = useAuthStore()
   const navigate = useNavigate()
@@ -34,6 +51,14 @@ export default function RegisterPage() {
     if (apiError) setApiError('')
   }
 
+  const startTimers = (expiresInMinutes = OTP_EXPIRY_MINUTES) => {
+    const now = Date.now()
+    setTimers({
+      otpExpiresAt: new Date(now + expiresInMinutes * 60_000),
+      resendAvailableAt: new Date(now + RESEND_COOLDOWN_SECONDS * 1000),
+    })
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     const errs = validate(form)
@@ -42,15 +67,39 @@ export default function RegisterPage() {
       return
     }
     setLoading(true)
+    setApiError('')
     try {
-      const { token, user } = await registerUser(form)
-      setAuth(user, token)
-      navigate('/')
+      const result = await registerUser(form)
+      startTimers(result.expiresInMinutes)
+      setStep('otp')
     } catch (err) {
-      setApiError(err.message)
+      setApiError(getSendCodeErrorMessage(err))
     } finally {
       setLoading(false)
     }
+  }
+
+  const handleVerify = async (code) => {
+    const { token, user } = await verifyRegisterOtp({ email: form.email, otp: code })
+    setPendingUser({ token, user })
+    setStep('success')
+  }
+
+  const handleResend = async () => {
+    await resendRegisterOtp(form.email)
+    startTimers()
+  }
+
+  const handleRestart = () => {
+    setStep('form')
+    setForm((prev) => ({ ...prev, password: '' }))
+    setErrors({})
+    setApiError('')
+  }
+
+  const handleContinue = () => {
+    if (pendingUser) setAuth(pendingUser.user, pendingUser.token)
+    navigate('/')
   }
 
   const inputClass = (field) =>
@@ -60,17 +109,14 @@ export default function RegisterPage() {
         : 'border-gray-300 focus:border-indigo-500 bg-white'
     }`
 
-  return (
-    <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <Link to="/" className="text-3xl font-bold text-indigo-600 hover:text-indigo-700">
-            Xchange
-          </Link>
-          <p className="text-gray-500 mt-1 text-sm">Create your free account</p>
-        </div>
+  const stepIndex = step === 'form' ? 0 : step === 'otp' ? 1 : 2
 
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8">
+  return (
+    <AuthShell tagline="Create your free account">
+      <StepProgress steps={STEPS} current={stepIndex} />
+
+      {step === 'form' && (
+        <>
           <h2 className="text-xl font-semibold text-gray-900 mb-6">Get started</h2>
 
           {apiError && (
@@ -81,9 +127,7 @@ export default function RegisterPage() {
 
           <form onSubmit={handleSubmit} noValidate className="space-y-5">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                Full Name
-              </label>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Full Name</label>
               <input
                 type="text"
                 name="name"
@@ -93,15 +137,11 @@ export default function RegisterPage() {
                 className={inputClass('name')}
                 autoComplete="name"
               />
-              {errors.name && (
-                <p className="mt-1 text-xs text-red-500">{errors.name}</p>
-              )}
+              {errors.name && <p className="mt-1 text-xs text-red-500">{errors.name}</p>}
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                Email
-              </label>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Email</label>
               <input
                 type="email"
                 name="email"
@@ -111,15 +151,11 @@ export default function RegisterPage() {
                 className={inputClass('email')}
                 autoComplete="email"
               />
-              {errors.email && (
-                <p className="mt-1 text-xs text-red-500">{errors.email}</p>
-              )}
+              {errors.email && <p className="mt-1 text-xs text-red-500">{errors.email}</p>}
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                Password
-              </label>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>
               <input
                 type="password"
                 name="password"
@@ -129,15 +165,11 @@ export default function RegisterPage() {
                 className={inputClass('password')}
                 autoComplete="new-password"
               />
-              {errors.password && (
-                <p className="mt-1 text-xs text-red-500">{errors.password}</p>
-              )}
+              {errors.password && <p className="mt-1 text-xs text-red-500">{errors.password}</p>}
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                I want to
-              </label>
+              <label className="block text-sm font-medium text-gray-700 mb-2">I want to</label>
               <div className="grid grid-cols-2 gap-3">
                 {ROLES.map((r) => (
                   <label
@@ -166,23 +198,47 @@ export default function RegisterPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white font-medium py-2.5 rounded-lg text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
+              className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white font-medium py-2.5 rounded-lg text-sm transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
-              {loading ? 'Creating account...' : 'Create Account'}
+              {loading && (
+                <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+                </svg>
+              )}
+              {loading ? 'Sending verification code...' : 'Create Account'}
             </button>
           </form>
 
           <p className="text-center text-sm text-gray-500 mt-6">
             Already have an account?{' '}
-            <Link
-              to="/login"
-              className="text-indigo-600 hover:text-indigo-700 font-medium"
-            >
+            <Link to="/login" className="text-indigo-600 hover:text-indigo-700 font-medium">
               Sign in
             </Link>
           </p>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+
+      {step === 'otp' && (
+        <OtpVerificationStep
+          email={form.email}
+          otpExpiresAt={timers.otpExpiresAt}
+          resendAvailableAt={timers.resendAvailableAt}
+          onVerify={handleVerify}
+          onResend={handleResend}
+          restartLabel="restart registration"
+          onRestart={handleRestart}
+        />
+      )}
+
+      {step === 'success' && (
+        <AuthSuccessScreen
+          title="Email Verified Successfully"
+          subtitle={`Welcome to Xchange! Your account has been created successfully.`}
+          ctaLabel="Continue"
+          onContinue={handleContinue}
+        />
+      )}
+    </AuthShell>
   )
 }

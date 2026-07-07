@@ -33,7 +33,10 @@ function getTransporter() {
 }
 
 function getFromAddress() {
-  return process.env.MAIL_FROM || process.env.MAIL_USER
+  const address = process.env.MAIL_FROM || process.env.MAIL_USER
+  // A bare address with no display name (and a generic subject) is a classic
+  // spam-filter red flag for transactional mail — give it a proper name.
+  return `"Xchange" <${address}>`
 }
 
 module.exports = { getTransporter, getFromAddress }

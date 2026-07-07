@@ -6,6 +6,7 @@ import DashboardLayout     from '../layouts/DashboardLayout'
 
 import LoginPage           from '../pages/auth/LoginPage'
 import RegisterPage        from '../pages/auth/RegisterPage'
+import ForgotPasswordPage  from '../pages/auth/ForgotPasswordPage'
 import HomePage            from '../pages/home/HomePage'
 import ListingsPage        from '../pages/listings/ListingsPage'
 import CreateListingPage   from '../pages/listings/CreateListingPage'
@@ -42,6 +43,7 @@ export default function AppRouter() {
         {/* Public */}
         <Route path="/login"       element={<LoginPage />} />
         <Route path="/register"    element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/admin/login" element={<AdminLoginPage />} />
 
         <Route element={<ProtectedRoute />}>

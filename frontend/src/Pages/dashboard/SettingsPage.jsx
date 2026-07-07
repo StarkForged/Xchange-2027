@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import useAuthStore from '../../store/auth.Store'
 import { getProfileAPI, updateProfileAPI } from '../../api/auth.api'
+import ChangePasswordModal from '../../components/auth/ChangePasswordModal'
+import ChangeEmailModal from '../../components/auth/ChangeEmailModal'
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
@@ -202,6 +204,9 @@ export default function SettingsPage() {
   const [saveState,       setSaveState]       = useState(null) // 'success' | 'error' | null
   const [showPassModal,   setShowPassModal]   = useState(false)
   const [passwordError,   setPasswordError]   = useState('')
+  const [showChangePassword, setShowChangePassword] = useState(false)
+  const [showChangeEmail,    setShowChangeEmail]    = useState(false)
+  const [emailUpdateToast,   setEmailUpdateToast]   = useState(false)
 
   // Pending form payload — held until password is confirmed
   const pendingPayloadRef = useRef(null)
@@ -292,6 +297,23 @@ export default function SettingsPage() {
         />
       )}
 
+      {/* Change Password (OTP-gated) */}
+      {showChangePassword && (
+        <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
+      )}
+
+      {/* Change Email (OTP-gated) */}
+      {showChangeEmail && (
+        <ChangeEmailModal
+          onClose={() => setShowChangeEmail(false)}
+          onSuccess={(newEmail) => {
+            updateUser({ email: newEmail })
+            setEmailUpdateToast(true)
+            setTimeout(() => setEmailUpdateToast(false), 4000)
+          }}
+        />
+      )}
+
       <div className="max-w-2xl space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Settings</h1>
@@ -303,7 +325,25 @@ export default function SettingsPage() {
           <form onSubmit={handleSaveProfile} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Full Name"   value={name}     onChange={setName}     placeholder="Your name" />
-              <Field label="Email"       value={user?.email || ''} disabled hint="Contact support to change your email" />
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Email</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={user?.email || ''}
+                    disabled
+                    className="w-full px-4 py-2.5 rounded-xl border text-sm bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowChangeEmail(true)}
+                    className="flex-shrink-0 text-xs font-semibold px-3 py-2.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors"
+                  >
+                    Change
+                  </button>
+                </div>
+                {emailUpdateToast && <p className="text-[11px] text-emerald-600 mt-1 font-medium">Email updated</p>}
+              </div>
             </div>
             <Field label="Phone Number" value={phone}    onChange={setPhone}    placeholder="+91 00000 00000" hint="Improves your trust score" />
             <Field label="Location"     value={location} onChange={setLocation} placeholder="e.g. Mumbai, Maharashtra" hint="Improves your trust score" />
@@ -332,14 +372,17 @@ export default function SettingsPage() {
 
         {/* Password */}
         <Section title="Password & Security" description="Keep your account secure">
-          <div className="space-y-4">
-            <Field label="Current Password" type="password" value="" placeholder="••••••••" />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="New Password"     type="password" value="" placeholder="••••••••" />
-              <Field label="Confirm Password" type="password" value="" placeholder="••••••••" />
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-gray-900">Password</p>
+              <p className="text-xs text-gray-400 mt-0.5">Changing your password requires a verification code sent to your email.</p>
             </div>
-            <button type="button" className="bg-gray-900 hover:bg-gray-800 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-colors">
-              Update Password
+            <button
+              type="button"
+              onClick={() => setShowChangePassword(true)}
+              className="flex-shrink-0 bg-gray-900 hover:bg-gray-800 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-colors"
+            >
+              Change Password
             </button>
           </div>
         </Section>

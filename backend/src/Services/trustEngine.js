@@ -227,7 +227,12 @@ const POSITIVE_TRIGGERS = new Set(['transaction_completed', 'review_received'])
 
 // ── Trust Badges (v2) ─────────────────────────────────────────────────────────
 
-function computeBadgesV2({ user, pillars, displayed, eligibleDealCount, responseScore }) {
+function computeBadgesV2({ user, pillars, displayed, eligibleDealCount, responseScore, listingCount }) {
+  // Marketplace badges are seller-reputation signals — nobody earns any of
+  // them until they've actually posted their first listing, no matter how
+  // verified/trusted their account otherwise looks.
+  if (!listingCount || listingCount < 1) return []
+
   const ageDays = Math.floor((Date.now() - new Date(user.createdAt)) / DAY_MS)
   const tier = tierFor(displayed)
   const existing = new Map((user.badges || []).map((b) => [b.id, b.earnedAt]))
@@ -381,7 +386,7 @@ async function recalculateTrust(userIdOrDoc, opts = {}) {
   })
 
   const badges = computeBadgesV2({
-    user, pillars, displayed, eligibleDealCount, responseScore: activity.responseScore,
+    user, pillars, displayed, eligibleDealCount, responseScore: activity.responseScore, listingCount,
   })
 
   // ── Trust History — one entry per meaningful trigger, not per recompute ──
