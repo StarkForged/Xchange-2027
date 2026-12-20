@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { getConversations, getMessages } from '../../features/chat/chat.service'
 import { updateListingStatusAPI, confirmTransactionAPI, cancelTransactionAPI } from '../../api/listings.api'
 import { createReviewAPI } from '../../api/review.api'
@@ -547,7 +547,7 @@ function DashboardTransactionPanel({
             ) : (
               <div className="flex gap-2">
                 <button
-                  onClick={async () => { try { await onConfirmTransaction(); setTxConfirmed(true) } catch {} }}
+                  onClick={async () => { try { await onConfirmTransaction(); setTxConfirmed(true) } catch { /* stay unconfirmed; user can retry */ } }}
                   disabled={actionBusy}
                   className="flex-1 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 rounded-lg transition-colors disabled:opacity-50"
                 >
@@ -676,7 +676,7 @@ export default function ChatDashboard() {
     if (!activeId) return
     const socket = getSocket()
     if (!socket.connected) socket.connect()
-    socket.emit('join_chat', { listingId: activeId })
+    socket.emit('join_chat', { listingId: activeId, chatId: activeChatIdRef.current || undefined })
 
     const onReceive = (message) => {
       if (!message?.id || !message?.text?.trim()) return
@@ -686,16 +686,19 @@ export default function ChatDashboard() {
       // server still broadcasting to the old room while React has already
       // switched activeId to the new conversation.
       const currentId = activeIdRef.current
-      if (message.listingId && message.listingId !== currentId) return
+      const isActiveThread = (!message.listingId || message.listingId === currentId) &&
+        (!message.chatId || !activeChatIdRef.current || message.chatId === activeChatIdRef.current)
 
-      setActiveMessages((prev) => dedup([...prev, message]))
+      if (isActiveThread) setActiveMessages((prev) => dedup([...prev, message]))
 
       // Use message.listingId (server-stamped) instead of the closed-over
       // activeId to correctly update the sidebar preview for the sender's
       // conversation, not the currently open one.
+      // Messages for other conversations now arrive too (the server delivers to
+      // participants), so the sidebar preview stays live for every thread.
       setConversations((prev) =>
         prev.map((c) =>
-          c.listingId === message.listingId
+          (message.chatId && c.chatId ? c.chatId === message.chatId : c.listingId === message.listingId)
             ? { ...c, lastMessage: { senderId: message.senderId, text: message.text, timestamp: message.timestamp } }
             : c
         )
@@ -726,7 +729,7 @@ export default function ChatDashboard() {
       socket.off('message_sent',    onSent)
       socket.off('message_deleted', onDeleted)
     }
-  }, [activeId])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeId])
 
   useEffect(() => { return () => { getSocket().disconnect() } }, [])
 
@@ -741,7 +744,7 @@ export default function ChatDashboard() {
       setConversations((prev) => prev.map((c) =>
         c.listingId === activeId ? { ...c, listing: { ...c.listing, status: 'paused' } } : c
       ))
-    } catch {} finally { setActionBusy(false) }
+    } catch { /* request failed: keep current UI state so the user can retry */ } finally { setActionBusy(false) }
   }, [activeId])
 
   const handleTxResume = useCallback(async () => {
@@ -752,7 +755,7 @@ export default function ChatDashboard() {
       setConversations((prev) => prev.map((c) =>
         c.listingId === activeId ? { ...c, listing: { ...c.listing, status: 'active' } } : c
       ))
-    } catch {} finally { setActionBusy(false) }
+    } catch { /* request failed: keep current UI state so the user can retry */ } finally { setActionBusy(false) }
   }, [activeId])
 
   const handleTxMarkSoldClick = useCallback(() => setShowSoldModal(true), [])
@@ -771,8 +774,8 @@ export default function ChatDashboard() {
           ? { ...c, listing: { ...c.listing, status: 'sold', transaction: tx } }
           : c
       ))
-    } catch {} finally { setActionBusy(false); setShowSoldModal(false) }
-  }, [activeId, conversations, user])
+    } catch { /* request failed: keep current UI state so the user can retry */ } finally { setActionBusy(false); setShowSoldModal(false) }
+  }, [activeId, activeChatId, conversations, user])
 
   const handleTxPauseFromModal = useCallback(async () => {
     setShowSoldModal(false)
@@ -804,7 +807,7 @@ export default function ChatDashboard() {
           ? { ...c, listing: { ...c.listing, status: 'paused', transaction: tx } }
           : c
       ))
-    } catch {} finally { setActionBusy(false) }
+    } catch { /* request failed: keep current UI state so the user can retry */ } finally { setActionBusy(false) }
   }, [activeId])
 
   // ── Send ───────────────────────────────────────────────────────────────
@@ -879,8 +882,6 @@ export default function ChatDashboard() {
   const otherParticipant = activeConvo?.participants?.find((p) => p._id !== String(user?._id))
   const otherName        = otherParticipant?.name || 'User'
 
-  // isSeller: the current user owns this listing
-  const isSeller = activeConvo?.sellerId === String(user?._id)
 
   // Resolve buyer from transaction.buyer ID, not "other participant".
   // otherParticipant is the SELLER when the buyer views — using it directly

@@ -18,15 +18,22 @@ const Listing        = require('../Models/Listing')
 const Review         = require('../Models/Review')
 const Report         = require('../Models/Report')
 const ModerationLog  = require('../Models/ModerationLog')
-const { startOfDay, daysAgo, round, pct } = require('./analytics.service')
+const {
+  startOfDay, daysAgo, round, pct, listingCategoryMatch, linkedListingMatch,
+} = require('./analytics.service')
 
 const OPEN_STATUSES = ['submitted', 'in_review', 'waiting_for_evidence']
 const FRAUD_REASONS = ['scam_fraud', 'fraud']
 
 // ── Overview (top summary cards) ─────────────────────────────────────────────
 
-async function getOverview() {
+// `category` narrows the listing-based totals (listings, deals, reviews and
+// reports on those listings). Users and the health score have no category
+// and stay platform-wide; `filters` in the response says what was applied.
+async function getOverview({ category = null } = {}) {
   const todayStart = startOfDay()
+  const cat = listingCategoryMatch(category)
+  const linked = await linkedListingMatch(category)
 
   const [
     totalUsers, newUsersToday,
@@ -40,20 +47,21 @@ async function getOverview() {
   ] = await Promise.all([
     User.countDocuments({ role: { $ne: 'admin' } }),
     User.countDocuments({ role: { $ne: 'admin' }, createdAt: { $gte: todayStart } }),
-    Listing.countDocuments({ status: { $ne: 'removed' } }),
-    Listing.countDocuments({ createdAt: { $gte: todayStart } }),
-    Listing.countDocuments({ 'transaction.completedAt': { $ne: null } }),
-    Listing.countDocuments({ 'transaction.completedAt': { $gte: todayStart } }),
-    Review.countDocuments(),
-    Review.countDocuments({ createdAt: { $gte: todayStart } }),
-    Report.countDocuments({ status: { $in: OPEN_STATUSES } }),
-    Report.countDocuments({ createdAt: { $gte: todayStart } }),
-    Listing.countDocuments({ isHidden: true, status: { $ne: 'removed' } }),
+    Listing.countDocuments({ ...cat, status: { $ne: 'removed' } }),
+    Listing.countDocuments({ ...cat, createdAt: { $gte: todayStart } }),
+    Listing.countDocuments({ ...cat, 'transaction.completedAt': { $ne: null } }),
+    Listing.countDocuments({ ...cat, 'transaction.completedAt': { $gte: todayStart } }),
+    Review.countDocuments(linked),
+    Review.countDocuments({ ...linked, createdAt: { $gte: todayStart } }),
+    Report.countDocuments({ ...linked, status: { $in: OPEN_STATUSES } }),
+    Report.countDocuments({ ...linked, createdAt: { $gte: todayStart } }),
+    Listing.countDocuments({ ...cat, isHidden: true, status: { $ne: 'removed' } }),
     User.countDocuments({ accountStatus: 'suspended' }),
     getMarketplaceHealth(),
   ])
 
   return {
+    filters:               { category },
     totalUsers:            { value: totalUsers,        today: newUsersToday },
     totalListings:         { value: totalListings,     today: listingsToday },
     successfulTransactions:{ value: successfulTx,       today: txToday },

@@ -442,6 +442,8 @@ export default function UsersPage() {
     }
   }, [page, search, roleFilter, statusFilter, verifiedFilter, ghostFilter])
 
+  // Fetch on mount: load() is a data fetch (also reused for refresh), not derived state.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load() }, [load])
 
   const handleSearch = (e) => {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { getAdminReportsAPI } from '../../../api/admin.api'
-import ActionMenu from '../../../components/ui/ActionMenu'
+import ActionMenu from '../../../Components/ui/ActionMenu'
 
 const formatDate = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -136,6 +136,8 @@ export default function ReportsPage() {
     }
   }, [page, search, reportType, status, priority])
 
+  // Fetch on mount: load() is a data fetch (also reused for refresh), not derived state.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load() }, [load])
 
   const hasFilters = search || reportType || status || priority

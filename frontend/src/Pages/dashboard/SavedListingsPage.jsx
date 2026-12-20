@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { Heart, RefreshCw } from 'lucide-react'
 import { getSavedListingsAPI } from '../../api/user.api'
-import useAuthStore from '../../store/auth.Store'
-import ListingCard from '../../components/listings/ListingCard'
+import useAuthStore from '../../Store/auth.Store'
+import ListingCard from '../../Components/listings/ListingCard'
 
 // ── Skeleton ───────────────────────────────────────────────────────────────
 

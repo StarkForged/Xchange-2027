@@ -1,5 +1,5 @@
 import { Navigate, Outlet } from 'react-router-dom'
-import useAuthStore from '../store/auth.Store'
+import useAuthStore from '../Store/auth.Store'
 
 export default function ProtectedRoute() {
   const { isAuthenticated, user } = useAuthStore()

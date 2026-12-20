@@ -1,9 +1,9 @@
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { Heart } from 'lucide-react'
 import { animate } from 'framer-motion'
 import { NO_IMAGE_PLACEHOLDER as defaultImage } from '../../constants/placeholderImage'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { toggleSavedListingAPI } from '../../api/user.api'
 
 const formatPrice = (price) =>
@@ -28,16 +28,21 @@ const fmtViews = (n) => {
   return String(n)
 }
 
+// Wrapper keeps the null check outside the hooks below, so they always run
+// in the same order (Rules of Hooks).
 export default function ListingCard({ listing }) {
   if (!listing) return null
+  return <ListingCardContent listing={listing} />
+}
 
+function ListingCardContent({ listing }) {
   const {
-    _id, title, description, price, category,
+    _id, title, price, category,
     images, seller, location, status,
-    viewsCount, favoritesCount, createdAt,
+    viewsCount, createdAt,
   } = listing
 
-  const allImages  = images?.length > 0 ? images : [defaultImage]
+  const allImages  = useMemo(() => (images?.length > 0 ? images : [defaultImage]), [images])
   const hasMultiple = allImages.length > 1
 
   // Pull saved state directly from the persisted store — no local useState.

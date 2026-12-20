@@ -3,6 +3,7 @@ const User     = require('../Models/User')
 const Listing  = require('../Models/Listing')
 const Review   = require('../Models/Review')
 const ApiError = require('../Utils/ApiError')
+const { searchRegex, intParam } = require('../Utils/queryParams')
 const { recalculateTrust } = require('../Services/trustEngine')
 
 // ── POST /api/admin/login ─────────────────────────────────────────────────────
@@ -13,15 +14,21 @@ exports.adminLogin = async (req, res, next) => {
     const { email, password } = req.body
     if (!email || !password) throw new ApiError(400, 'Email and password are required')
 
-    const user = await User.findOne({ email }).select('+password')
+    // Emails are stored lowercase; without this a capitalised address never matched.
+    const user = await User.findOne({ email: email.toLowerCase().trim() }).select('+password')
     if (!user) throw new ApiError(401, 'Invalid credentials')
+
+    // Password before role, so the portal can't be used to probe which
+    // addresses are registered without knowing their password.
+    const match = await user.matchPassword(password)
+    if (!match) throw new ApiError(401, 'Invalid credentials')
 
     if (user.role !== 'admin') {
       throw new ApiError(403, 'Access denied. Admin accounts only.')
     }
-
-    const match = await user.matchPassword(password)
-    if (!match) throw new ApiError(401, 'Invalid credentials')
+    if (user.accountStatus === 'suspended' || user.accountStatus === 'banned') {
+      throw new ApiError(403, 'This admin account is disabled.')
+    }
 
     const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
       expiresIn: process.env.JWT_EXPIRES_IN || '7d',
@@ -151,15 +158,19 @@ exports.getChartData = async (req, res, next) => {
 
 exports.getUsers = async (req, res, next) => {
   try {
-    const { page = 1, limit = 20, search, role, status, verified, ghost } = req.query
+    const { search, role, status, verified, ghost } = req.query
+    const page  = intParam(req.query.page, 1, { max: 100000 })
+    const limit = intParam(req.query.limit, 20, { max: 100 })
 
     const query = {}
 
-    if (search) {
+    // Literal text match — the search box is not a regular expression.
+    const regex = searchRegex(search)
+    if (regex) {
       query.$or = [
-        { name:  { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
-        { phone: { $regex: search, $options: 'i' } },
+        { name:  regex },
+        { email: regex },
+        { phone: regex },
       ]
     }
 
@@ -248,16 +259,20 @@ exports.updateUserAction = async (req, res, next) => {
       case 'suspend':
         user.accountStatus = 'suspended'
         // Hide all active listings from the public marketplace
-        await Listing.updateMany({ seller: user._id, status: 'active' }, { $set: { status: 'paused' } })
+        await Listing.updateMany({ seller: user._id, status: 'active' }, { $set: { status: 'paused', pausedBySuspension: true } })
         break
       case 'ban':
         user.accountStatus = 'banned'
-        await Listing.updateMany({ seller: user._id, status: 'active' }, { $set: { status: 'paused' } })
+        await Listing.updateMany({ seller: user._id, status: 'active' }, { $set: { status: 'paused', pausedBySuspension: true } })
         break
       case 'activate':
         user.accountStatus = 'active'
-        // Restore all paused listings when account is reinstated
-        await Listing.updateMany({ seller: user._id, status: 'paused' }, { $set: { status: 'active' } })
+        // Restore only the listings the suspension paused — not ones the
+        // seller paused themselves or that a cancelled deal paused.
+        await Listing.updateMany(
+          { seller: user._id, status: 'paused', pausedBySuspension: true },
+          { $set: { status: 'active', pausedBySuspension: false } }
+        )
         break
       case 'verify':
         if (user.role !== 'seller') throw new ApiError(400, 'Only sellers can be verified')

@@ -11,22 +11,28 @@ const reviewRoutes       = require('./Routes/review.routes')
 const reportRoutes       = require('./Routes/report.routes')
 const adminRoutes        = require('./Routes/admin.routes')
 const { notFound, errorHandler } = require('./Middleware/error.middleware')
+const { stringBody } = require('./Middleware/stringBody.middleware')
 
 const app = express()
+app.disable('x-powered-by')
+// Behind a proxy (Render/Railway/Vercel…) set TRUST_PROXY=1 so rate limits key
+// on the real client IP instead of the proxy's.
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1)
 
 app.use(cors({
   origin: [process.env.CLIENT_URL || 'http://localhost:5173', 'http://localhost:3000'],
   credentials: true,
 }))
 
-app.use(express.json())
+app.use(express.json({ limit: '1mb' }))
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() })
 })
 
-app.use('/api/auth',          authRoutes)
-app.use('/api/account',       accountSecurityRoutes)
+app.use('/api/auth',          stringBody, authRoutes)
+app.use('/api/account',       stringBody, accountSecurityRoutes)
+app.use('/api/admin/login',   stringBody)
 app.use('/api/listings',      listingRoutes)
 app.use('/api/chats',         chatRoutes)
 app.use('/api/users',         userRoutes)

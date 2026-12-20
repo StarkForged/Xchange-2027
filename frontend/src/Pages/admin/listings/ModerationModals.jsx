@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export const HIDE_REASONS = [
+const HIDE_REASONS = [
   { value: 'spam',          label: 'Spam' },
   { value: 'duplicate',     label: 'Duplicate Listing' },
   { value: 'fraudulent',    label: 'Fraudulent Listing' },

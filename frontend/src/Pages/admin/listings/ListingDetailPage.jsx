@@ -197,6 +197,8 @@ export default function ListingDetailPage() {
     }
   }, [id])
 
+  // Fetch on mount: load() is a data fetch (also reused for refresh), not derived state.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load() }, [load])
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3500) }

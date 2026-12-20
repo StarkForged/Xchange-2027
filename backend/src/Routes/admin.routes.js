@@ -1,5 +1,6 @@
 const express = require('express')
 const { protect, requireAdmin } = require('../Middleware/auth.middleware')
+const { loginLimiter } = require('../Middleware/otpRateLimit.middleware')
 const {
   adminLogin,
   getStats,
@@ -46,7 +47,7 @@ const {
 const router = express.Router()
 
 // Public admin auth
-router.post('/login', adminLogin)
+router.post('/login', loginLimiter, adminLogin)
 
 // All routes below require a valid JWT *and* role === 'admin'
 router.use(protect, requireAdmin)

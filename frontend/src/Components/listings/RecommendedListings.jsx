@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { getRecommendedAPI } from '../../api/intelligence.api'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import ListingCard from './ListingCard'
 
 export default function RecommendedListings({ maxItems = 4, label = 'Recommended for You' }) {
@@ -10,7 +10,7 @@ export default function RecommendedListings({ maxItems = 4, label = 'Recommended
   const [loading,  setLoading]  = useState(true)
 
   useEffect(() => {
-    if (!isAuthenticated) { setLoading(false); return }
+    if (!isAuthenticated) return // render returns null when signed out
     let cancelled = false
     getRecommendedAPI()
       .then(({ listings: data }) => { if (!cancelled) setListings(data || []) })

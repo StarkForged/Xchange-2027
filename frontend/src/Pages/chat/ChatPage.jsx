@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { getListingById } from '../../features/listings/listings.service'
 import { getOrCreateChat, getMessages } from '../../features/chat/chat.service'
 import { updateListingStatusAPI, confirmTransactionAPI, cancelTransactionAPI } from '../../api/listings.api'
@@ -273,7 +273,6 @@ function TransactionPanel({
 
   const dealCompleted = !!(transaction?.completedAt)
   const canReview     = dealCompleted && isParticipant && !reviewDone
-  const revieweeId    = isSeller ? buyerStr : sellerStr
 
   const handleSubmitReview = async () => {
     if (!rating) { setReviewError('Please select a rating'); return }
@@ -527,7 +526,7 @@ function TransactionPanel({
               ) : (
                 <div className="flex gap-2">
                   <button
-                    onClick={async () => { try { await onConfirmTransaction(); setTxConfirmed(true) } catch {} }}
+                    onClick={async () => { try { await onConfirmTransaction(); setTxConfirmed(true) } catch { /* stay unconfirmed; user can retry */ } }}
                     disabled={actionBusy}
                     className="flex-1 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 rounded-lg transition-colors disabled:opacity-50"
                   >
@@ -559,7 +558,7 @@ export default function ChatPage() {
   const navigate = useNavigate()
   const { user } = useAuthStore()
 
-  const [chatId, setChatId]                   = useState(null)
+  const [, setChatId]                         = useState(null)
   const [chatParticipants, setChatParticipants] = useState([])
   const [listing, setListing]                 = useState(null)
   const [messages, setMessages]               = useState([])
@@ -638,8 +637,7 @@ export default function ChatPage() {
     const socket = getSocket()
     if (!socket.connected) socket.connect()
 
-    socket.emit('register', { userId: user?._id })
-    socket.emit('join_chat', { listingId })
+    socket.emit('join_chat', { listingId, chatId: chatIdRef.current || undefined })
 
     const other = chatParticipants.find((p) => p._id !== String(user?._id))
     const otherIdVal = other?._id
@@ -647,6 +645,8 @@ export default function ChatPage() {
     const onReceive = (msg) => {
       if (!msg?.id || !msg?.text?.trim()) return
       if (msg.listingId && msg.listingId !== listingId) return
+      // A seller can have several buyers on one listing — keep only this thread.
+      if (msg.chatId && chatIdRef.current && msg.chatId !== chatIdRef.current) return
       setMessages((prev) => dedup([...prev, msg]))
     }
     const onSent = ({ tempId, realId, timestamp }) => {
@@ -695,7 +695,7 @@ export default function ChatPage() {
       const result = await updateListingStatusAPI(listingId, 'paused')
       setListingStatus('paused')
       setTransaction(result.listing?.transaction || null)
-    } catch {}
+    } catch { /* request failed: keep current UI state so the user can retry */ }
     finally { setActionBusy(false) }
   }, [listingId])
 
@@ -704,7 +704,7 @@ export default function ChatPage() {
     try {
       await updateListingStatusAPI(listingId, 'active')
       setListingStatus('active')
-    } catch {}
+    } catch { /* request failed: keep current UI state so the user can retry */ }
     finally { setActionBusy(false) }
   }, [listingId])
 
@@ -721,7 +721,7 @@ export default function ChatPage() {
       const result = await updateListingStatusAPI(listingId, 'sold', buyer?._id)
       setListingStatus('sold')
       setTransaction(result.listing?.transaction || null)
-    } catch {}
+    } catch { /* request failed: keep current UI state so the user can retry */ }
     finally {
       setActionBusy(false)
       setShowSoldModal(false)
@@ -756,7 +756,7 @@ export default function ChatPage() {
       // Listing moves to paused — seller must explicitly resume
       setListingStatus('paused')
       setShowCancelModal(false)
-    } catch {}
+    } catch { /* request failed: keep current UI state so the user can retry */ }
     finally { setActionBusy(false) }
   }, [listingId])
 
@@ -775,7 +775,7 @@ export default function ChatPage() {
     setInputText('')
     inputRef.current?.focus()
     clearTimeout(typingTimer.current)
-    getSocket().emit('stop_typing', { listingId, userId: user._id })
+    getSocket().emit('stop_typing', { listingId, chatId: chatIdRef.current, userId: user._id })
     getSocket().emit('send_message', { listingId, chatId: chatIdRef.current, message: newMsg })
   }, [inputText, user, listing, listingId])
 
@@ -787,10 +787,10 @@ export default function ChatPage() {
     setInputText(e.target.value)
     if (!user || !listing) return
     const socket = getSocket()
-    socket.emit('typing', { listingId, userId: user._id })
+    socket.emit('typing', { listingId, chatId: chatIdRef.current, userId: user._id })
     clearTimeout(typingTimer.current)
     typingTimer.current = setTimeout(() => {
-      socket.emit('stop_typing', { listingId, userId: user._id })
+      socket.emit('stop_typing', { listingId, chatId: chatIdRef.current, userId: user._id })
     }, 1500)
   }
 

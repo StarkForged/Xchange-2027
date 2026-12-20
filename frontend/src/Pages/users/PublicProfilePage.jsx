@@ -2,12 +2,13 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { getPublicProfileAPI } from '../../api/user.api'
 import { getUserReviewsAPI } from '../../api/review.api'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import defaultAvatar from '../../assets/images/default-avatar.jpg'
 import { NO_IMAGE_PLACEHOLDER as defaultImage } from '../../constants/placeholderImage'
-import KebabMenu from '../../components/ui/KebabMenu'
-import ReportModal from '../../components/reports/ReportModal'
-import { TrustHero, trustMessageFor, trustMessageTone } from '../../components/trust/SellerReputationCard'
+import KebabMenu from '../../Components/ui/KebabMenu'
+import ReportModal from '../../Components/reports/ReportModal'
+import { TrustHero } from '../../Components/trust/SellerReputationCard'
+import { trustMessageFor, trustMessageTone } from '../../Components/trust/trustMessages'
 
 const formatPrice = (p) => p?.amount != null ? `₹${p.amount.toLocaleString('en-IN')}` : '—'
 
@@ -38,14 +39,6 @@ const BADGE_META = {
   active_seller:     'bg-emerald-50 border-emerald-200 text-emerald-700',
   responsive_seller: 'bg-teal-50 border-teal-200 text-teal-700',
   veteran_seller:    'bg-rose-50 border-rose-200 text-rose-700',
-}
-
-// Color theory: green = safe/good, amber = caution, red = risk, blue/gray =
-// neutral information. Completion rate is graded dynamically on the same scale.
-function completionAccent(rate) {
-  if (rate >= 90) return 'bg-emerald-50 border-emerald-100 text-emerald-700'
-  if (rate >= 70) return 'bg-amber-50 border-amber-100 text-amber-700'
-  return 'bg-rose-50 border-rose-100 text-rose-700'
 }
 
 function StarRating({ rating, size = 'sm' }) {
@@ -101,21 +94,20 @@ export default function PublicProfilePage() {
   const { userId } = useParams()
   const navigate   = useNavigate()
   const { isAuthenticated, user: currentUser } = useAuthStore()
-  const [data, setData]     = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError]   = useState(null)
+  // Result is keyed by userId so `loading` is derived rather than set in the effect.
+  const [result, setResult] = useState({ userId: null, data: null, error: null })
+  const loading = result.userId !== userId
+  const data  = loading ? null : result.data
+  const error = loading ? null : result.error
   const [allReviews, setAllReviews]   = useState(null)
   const [reviewsLoading, setReviewsLoading] = useState(false)
   const [showReportModal, setShowReportModal] = useState(false)
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
-    setError(null)
     getPublicProfileAPI(userId)
-      .then((d) => { if (!cancelled) setData(d) })
-      .catch((e) => { if (!cancelled) setError(e?.response?.data?.message || 'User not found') })
-      .finally(() => { if (!cancelled) setLoading(false) })
+      .then((d) => { if (!cancelled) setResult({ userId, data: d, error: null }) })
+      .catch((e) => { if (!cancelled) setResult({ userId, data: null, error: e?.response?.data?.message || 'User not found' }) })
     return () => { cancelled = true }
   }, [userId])
 

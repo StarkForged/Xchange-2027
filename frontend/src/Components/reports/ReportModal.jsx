@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { createReportAPI, getReportStatusAPI } from '../../api/report.api'
 
-export const LISTING_REASONS = [
+const LISTING_REASONS = [
   { value: 'scam_fraud',              label: 'Scam / Fraud' },
   { value: 'fake_product',            label: 'Fake Product' },
   { value: 'counterfeit',             label: 'Counterfeit' },
@@ -16,7 +16,7 @@ export const LISTING_REASONS = [
   { value: 'other',                   label: 'Other' },
 ]
 
-export const USER_REASONS = [
+const USER_REASONS = [
   { value: 'fraud',                       label: 'Fraud' },
   { value: 'fake_identity',                label: 'Fake Identity' },
   { value: 'harassment',                   label: 'Harassment' },

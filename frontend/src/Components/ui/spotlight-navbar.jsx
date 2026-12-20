@@ -1,5 +1,5 @@
 "use client";;
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { animate } from "framer-motion";
 import { cn } from "@/lib/utils";
 
@@ -18,22 +18,12 @@ export function SpotlightNavbar({
 }) {
     const navRef = useRef(null);
     const [activeIndex, setActiveIndex] = useState(defaultActiveIndex);
-    const [hoverX, setHoverX] = useState(null);
-    const [isDark, setIsDark] = useState(false);
+    const [hoverX, setHoverX] = useState(null);
 
     // Refs for the "light" positions so we can animate them imperatively
     const spotlightX = useRef(0);
     const ambienceX = useRef(0);
 
-    useEffect(() => {
-        const checkTheme = () => {
-            setIsDark(document.documentElement.classList.contains('dark'));
-        };
-        checkTheme();
-        const observer = new MutationObserver(checkTheme);
-        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-        return () => observer.disconnect();
-    }, []);
 
     useEffect(() => {
         if (!navRef.current) return;

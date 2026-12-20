@@ -4,6 +4,7 @@
  *
  * Usage (from project root):
  *   node backend/scripts/seedAdmin.js
+ *   (reads ADMIN_EMAIL / ADMIN_PASSWORD from backend/.env)
  */
 
 require('dotenv').config({ path: require('path').join(__dirname, '../.env') })
@@ -11,9 +12,15 @@ require('dotenv').config({ path: require('path').join(__dirname, '../.env') })
 const mongoose = require('mongoose')
 const User     = require('../src/Models/User')
 
-const ADMIN_EMAIL = 'stark92005@gmail.com'
-const ADMIN_PASS  = 'stark@2109'
-const ADMIN_NAME  = 'Admin'
+// Credentials come from backend/.env — never hardcode them here.
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').toLowerCase().trim()
+const ADMIN_PASS  = process.env.ADMIN_PASSWORD || ''
+const ADMIN_NAME  = process.env.ADMIN_NAME || 'Admin'
+
+if (!ADMIN_EMAIL || ADMIN_PASS.length < 8) {
+  console.error('Set ADMIN_EMAIL and ADMIN_PASSWORD (8+ characters) in backend/.env first.')
+  process.exit(1)
+}
 
 async function seed() {
   await mongoose.connect(process.env.MONGO_URI)

@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { registerUser, resendRegisterOtp, verifyRegisterOtp } from '../../features/auth/auth.service'
-import AuthShell from '../../components/auth/AuthShell'
-import StepProgress from '../../components/auth/StepProgress'
-import OtpVerificationStep from '../../components/auth/OtpVerificationStep'
-import AuthSuccessScreen from '../../components/auth/AuthSuccessScreen'
+import AuthShell from '../../Components/auth/AuthShell'
+import StepProgress from '../../Components/auth/StepProgress'
+import OtpVerificationStep from '../../Components/auth/OtpVerificationStep'
+import AuthSuccessScreen from '../../Components/auth/AuthSuccessScreen'
 import { getSendCodeErrorMessage } from '../../utils/otpErrors'
 
 const ROLES = [

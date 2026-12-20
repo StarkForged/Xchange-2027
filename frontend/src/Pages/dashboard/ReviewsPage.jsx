@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { getMyReviewsAPI } from '../../api/review.api'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import defaultAvatar from '../../assets/images/default-avatar.jpg'
 
 const timeAgo = (d) => {

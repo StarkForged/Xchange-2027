@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { loginUser } from '../../features/auth/auth.service'
 import { validateLogin } from '../../features/auth/auth.validation'
 

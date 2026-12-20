@@ -2,6 +2,31 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { getPublicProfileAPI } from '../../api/user.api'
 import defaultAvatar from '../../assets/images/default-avatar.jpg'
+import { trustMessageFor, trustMessageTone } from './trustMessages'
+
+function InfoIcon({ className }) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+  )
+}
+
+function WarningIcon({ className }) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+    </svg>
+  )
+}
+
+function ShieldIcon({ className }) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12c0 4.556-3.4 8.32-7.8 8.93a1.5 1.5 0 01-.4 0C8.4 20.32 5 16.556 5 12V6.741a1.5 1.5 0 011.05-1.43l5.5-1.75a1.5 1.5 0 01.9 0l5.5 1.75A1.5 1.5 0 0121 6.741V12z" />
+    </svg>
+  )
+}
 
 // Role-neutral badge styling — ids are shared between buyer and seller
 // profiles (see backend/src/Utils/sellerMetrics.js), only the earned set differs.
@@ -44,70 +69,6 @@ const TIER_SUBTITLE = {
   'Restricted':         'High Risk Account',
 }
 
-// Dynamic trust message per public badge (Final Trust UI Polish) — the
-// message must match what buyers are actually being told, not a single
-// generic line shown regardless of standing.
-const TRUST_MESSAGES = {
-  'Elite Trusted':      'This member has built an excellent reputation through verified identity, successful exchanges, genuine reviews, and responsible marketplace behaviour.',
-  'Trusted Member':     'This member has consistently demonstrated reliable marketplace behaviour through successful exchanges, positive reviews, and responsible participation.',
-  'Established Member': 'This member has established a positive reputation on Xchange and continues to build trust through genuine marketplace activity.',
-  'Building Trust':     'This member has completed account verification and is actively building their reputation within the Xchange community.',
-  'Buy Carefully':      'This member has received one or more confirmed moderation actions that reduced their marketplace reputation. Review listings carefully, communicate through Xchange, and inspect items before completing an exchange.',
-  'Restricted':         'This account has received multiple confirmed policy violations and has significantly reduced marketplace trust. Exercise extreme caution.',
-}
-
-// Message banner tone — positive tiers read as reassurance, cautionary
-// tiers read as a warning. Never implies WHY (no reasons/history exposed).
-const MESSAGE_TONE = {
-  'Elite Trusted':      { bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-700', icon: 'info' },
-  'Trusted Member':     { bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-700', icon: 'info' },
-  'Established Member': { bg: 'bg-sky-50',     border: 'border-sky-200',    text: 'text-sky-700',     icon: 'info' },
-  'Building Trust':     { bg: 'bg-sky-50',     border: 'border-sky-200',    text: 'text-sky-700',     icon: 'info' },
-  'Buy Carefully':      { bg: 'bg-amber-50',   border: 'border-amber-200',  text: 'text-amber-700',   icon: 'warning' },
-  'Restricted':         { bg: 'bg-rose-50',    border: 'border-rose-200',   text: 'text-rose-700',    icon: 'warning' },
-}
-
-function InfoIcon({ className }) {
-  return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-    </svg>
-  )
-}
-
-function WarningIcon({ className }) {
-  return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-    </svg>
-  )
-}
-
-function ShieldIcon({ className }) {
-  return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12c0 4.556-3.4 8.32-7.8 8.93a1.5 1.5 0 01-.4 0C8.4 20.32 5 16.556 5 12V6.741a1.5 1.5 0 011.05-1.43l5.5-1.75a1.5 1.5 0 01.9 0l5.5 1.75A1.5 1.5 0 0121 6.741V12z" />
-    </svg>
-  )
-}
-
-// The dynamic "why buyers should feel X" message for a given public badge —
-// exported so PublicProfilePage (which renders its own hero) stays in sync
-// with the exact same copy instead of duplicating it.
-export function trustMessageFor(badgeLabel) {
-  return TRUST_MESSAGES[badgeLabel] || TRUST_MESSAGES['Building Trust']
-}
-export function trustMessageTone(badgeLabel) {
-  return MESSAGE_TONE[badgeLabel] || MESSAGE_TONE['Building Trust']
-}
-
-// Color theory: green = safe/good, amber = caution, red = risk, blue/gray =
-// neutral information. Completion rate is graded dynamically on the same scale.
-function completionAccent(rate) {
-  if (rate >= 90) return 'bg-emerald-50 border-emerald-100 text-emerald-700'
-  if (rate >= 70) return 'bg-amber-50 border-amber-100 text-amber-700'
-  return 'bg-rose-50 border-rose-100 text-rose-700'
-}
 
 function timeAgo(d) {
   if (!d) return null
@@ -118,15 +79,6 @@ function timeAgo(d) {
   const months = Math.floor(days / 30)
   if (months < 12) return `${months}mo ago`
   return `${Math.floor(months / 12)}y ago`
-}
-
-function memberDuration(date) {
-  if (!date) return null
-  const months = Math.floor((Date.now() - new Date(date)) / (30 * 86_400_000))
-  if (months < 1)  return null
-  if (months < 12) return `${months} month${months === 1 ? '' : 's'}`
-  const y = Math.floor(months / 12)
-  return `${y} year${y === 1 ? '' : 's'}`
 }
 
 function memberSince(d) {
@@ -217,24 +169,23 @@ export function TrustHero({ trust, size = 'md' }) {
 // Public trust card — identical for buyer and seller profiles. Only the data
 // (earned badges, stats) differs; there is no separate "buyer" layout.
 export default function SellerReputationCard({ seller }) {
-  const [profile, setProfile] = useState(null)
-  const [reviews, setReviews] = useState([])
-  const [loading, setLoading] = useState(true)
+  // Keyed by seller id so `loading` is derived rather than set in the effect.
+  const sellerId = seller?._id
+  const [fetched, setFetched] = useState({ id: null, profile: null, reviews: [] })
+  const loading = !!sellerId && fetched.id !== sellerId
+  const profile = fetched.id === sellerId ? fetched.profile : null
+  const reviews = fetched.id === sellerId ? fetched.reviews : []
 
   useEffect(() => {
-    if (!seller?._id) { setLoading(false); return }
+    if (!sellerId) return
     let cancelled = false
-    setLoading(true)
-    getPublicProfileAPI(seller._id)
+    getPublicProfileAPI(sellerId)
       .then((d) => {
-        if (cancelled) return
-        setProfile(d.user)
-        setReviews((d.recentReviews || []).slice(0, 3))
+        if (!cancelled) setFetched({ id: sellerId, profile: d.user, reviews: (d.recentReviews || []).slice(0, 3) })
       })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setLoading(false) })
+      .catch(() => { if (!cancelled) setFetched({ id: sellerId, profile: null, reviews: [] }) })
     return () => { cancelled = true }
-  }, [seller?._id])
+  }, [sellerId])
 
   if (!seller || typeof seller !== 'object') return null
 

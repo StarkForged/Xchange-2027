@@ -8,8 +8,8 @@ import {
   Smartphone, Car, Building2, Monitor, Armchair, Briefcase, Bike,
   Package,
 } from 'lucide-react'
-import useAuthStore from '../../store/auth.Store'
-import useNotificationStore from '../../store/notification.Store'
+import useAuthStore from '../../Store/auth.Store'
+import useNotificationStore from '../../Store/notification.Store'
 import { categories } from '../../mock/categories'
 import defaultAvatar from '../../assets/images/default-avatar.jpg'
 
@@ -27,8 +27,6 @@ const GLASS_LIGHT =
 
 const RING_HOVER_HERO  = 'hover:shadow-[0_8px_40px_rgba(0,0,0,0.12),0_0_0_1px_rgba(255,255,255,0.22),inset_0_1px_0_rgba(255,255,255,0.20)]'
 const RING_HOVER_LIGHT = 'hover:shadow-[0_4px_24px_rgba(0,0,0,0.10),0_0_0_1px_rgba(99,102,241,0.14)]'
-const RING_ACTIVE_HERO  = 'shadow-[0_8px_40px_rgba(99,102,241,0.20),0_0_0_1.5px_rgba(255,255,255,0.30),inset_0_1px_0_rgba(255,255,255,0.20)]'
-const RING_ACTIVE_LIGHT = 'shadow-[0_4px_24px_rgba(99,102,241,0.16),0_0_0_1.5px_rgba(99,102,241,0.30)]'
 
 const H_SIDE   = 'h-10'
 const H_CENTER = 'h-12'
@@ -36,7 +34,6 @@ const MAX_W    = 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8'
 
 const getGlass = (g) => g ? GLASS_HERO  : GLASS_LIGHT
 const getRingH = (g) => g ? RING_HOVER_HERO  : RING_HOVER_LIGHT
-const getRingA = (g) => g ? RING_ACTIVE_HERO : RING_ACTIVE_LIGHT
 
 const CAT_ICONS = {
   mobiles:     Smartphone,
@@ -102,7 +99,7 @@ function useSpotlight(cssVar) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function SpotlightCenterNav({ isAuthenticated, glassy, catOpen, onCatOpen, onCatClose, onOtherNavHover }) {
-  const { ref: navRef, currentX: spotX, hovered } = useSpotlight('--c-spot-x')
+  const { ref: navRef, currentX: spotXRef, hovered } = useSpotlight('--c-spot-x')
 
   const ambienceX = useRef(0)
   const ringX     = useRef(0)
@@ -132,7 +129,7 @@ function SpotlightCenterNav({ isAuthenticated, glassy, catOpen, onCatOpen, onCat
     const m   = measureItem(activeIndex)
     if (!nav || !m) return
     ambienceX.current = m.cx; ringX.current = m.x; ringW.current = m.w
-    spotX.current     = m.cx
+    spotXRef.current     = m.cx
     nav.style.setProperty('--c-amb-x',  `${m.cx}px`)
     nav.style.setProperty('--c-ring-x', `${m.x}px`)
     nav.style.setProperty('--c-ring-w', `${m.w}px`)
@@ -166,9 +163,9 @@ function SpotlightCenterNav({ isAuthenticated, glassy, catOpen, onCatOpen, onCat
       if (activeIndex < 0) return
       const m = measureItem(activeIndex)
       if (!m) return
-      animate(spotX.current, m.cx, {
+      animate(spotXRef.current, m.cx, {
         type: 'spring', stiffness: 200, damping: 22,
-        onUpdate: v => { spotX.current = v; nav.style.setProperty('--c-spot-x', `${v}px`) },
+        onUpdate: v => { spotXRef.current = v; nav.style.setProperty('--c-spot-x', `${v}px`) },
       })
     }
     nav.addEventListener('mouseleave', onLeave)
@@ -599,7 +596,7 @@ export default function Navbar() {
   }, [isAuthenticated]) // eslint-disable-line
 
   useEffect(() => {
-    if (!isHome) { setScrolled(true); return }
+    if (!isHome) return // glassy is always false off the home page
     const handler = () => setScrolled(window.scrollY > 420)
     window.addEventListener('scroll', handler, { passive: true })
     handler()
@@ -620,7 +617,6 @@ export default function Navbar() {
 
   const glass     = getGlass(glassy)
   const ringHover = getRingH(glassy)
-  const ringAct   = getRingA(glassy)
 
   const logoCls = glassy ? 'text-white/90 hover:text-white' : 'text-indigo-600 hover:text-indigo-700'
 

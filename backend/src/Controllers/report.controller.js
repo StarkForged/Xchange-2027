@@ -48,7 +48,8 @@ exports.createReport = async (req, res, next) => {
     if (declaration !== 'true' && declaration !== true) {
       throw new ApiError(400, 'You must confirm the declaration before submitting')
     }
-    if (!description?.trim() || description.trim().length < 30 || description.trim().length > 1000) {
+    if (typeof description !== 'string' || typeof reason !== 'string' ||
+        !description.trim() || description.trim().length < 30 || description.trim().length > 1000) {
       throw new ApiError(400, 'Description must be between 30 and 1000 characters')
     }
     if (!req.files || req.files.length === 0) {
@@ -68,6 +69,7 @@ exports.createReport = async (req, res, next) => {
       }
       listing = await Listing.findById(listingId).lean()
       if (!listing) throw new ApiError(404, 'Listing not found')
+      if (String(listing.seller) === String(req.user._id)) throw new ApiError(400, 'You cannot report your own listing')
       reportedUser = await User.findById(listing.seller).select('trustScore').lean()
     } else {
       if (!reportedUserId || !mongoose.Types.ObjectId.isValid(reportedUserId)) throw new ApiError(400, 'Invalid reportedUserId')

@@ -19,8 +19,8 @@ const OtpVerification      = require('../Models/OtpVerification')
 const ApiError              = require('../Utils/ApiError')
 const { recalculateTrust }  = require('./trustEngine')
 
-const otp   = require('../services/email/otp.service')
-const email = require('../services/email/email.service')
+const otp   = require('./email/otp.service')
+const email = require('./email/email.service')
 
 const PURPOSE_LABELS = {
   password_reset:  'reset your Xchange password',

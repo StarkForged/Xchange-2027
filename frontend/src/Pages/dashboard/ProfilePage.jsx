@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { getProfileAPI } from '../../api/auth.api'
 import { getMyListingsAPI } from '../../api/listings.api'
 import defaultAvatar from '../../assets/images/default-avatar.jpg'
@@ -81,7 +81,6 @@ const BADGE_COLORS = {
 
 function ProfileCompletionWidget({ pct }) {
   const checks = pct ?? 0
-  const color  = checks < 40 ? 'bg-rose-500' : checks < 70 ? 'bg-amber-500' : 'bg-emerald-500'
   const label  = checks < 40 ? 'text-rose-600' : checks < 70 ? 'text-amber-600' : 'text-emerald-600'
 
   return (
@@ -248,7 +247,7 @@ export default function ProfilePage() {
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [])
+  }, [updateUser]) // store action: stable reference, runs once
 
   const data           = profile || user
   const activeListings = listings.filter((l) => l.status === 'active').length

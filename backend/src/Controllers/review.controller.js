@@ -14,7 +14,16 @@ exports.createReview = async (req, res, next) => {
 
     if (!listingId) throw new ApiError(400, 'listingId is required')
     if (!mongoose.Types.ObjectId.isValid(listingId)) throw new ApiError(400, 'Invalid listingId')
-    if (!rating || rating < 1 || rating > 5) throw new ApiError(400, 'rating must be 1–5')
+    // Whole stars only — 4.5 or "5" used to slip through and skew averages.
+    if (!Number.isInteger(Number(rating)) || Number(rating) < 1 || Number(rating) > 5 || typeof rating === 'boolean') {
+      throw new ApiError(400, 'rating must be a whole number from 1 to 5')
+    }
+    if (comment !== undefined && comment !== null && typeof comment !== 'string') {
+      throw new ApiError(400, 'comment must be text')
+    }
+    if (typeof comment === 'string' && comment.trim().length > 1000) {
+      throw new ApiError(400, 'comment must be at most 1000 characters')
+    }
 
     const listing = await Listing.findById(listingId).lean()
     if (!listing) throw new ApiError(404, 'Listing not found')
@@ -41,6 +50,7 @@ exports.createReview = async (req, res, next) => {
     // Rule 4: reviewer and reviewee must differ
     const revieweeId = meStr === sellerId ? buyerId : sellerId
     if (!revieweeId) throw new ApiError(400, 'Transaction buyer not set')
+    if (revieweeId === meStr) throw new ApiError(400, 'You cannot review yourself')
 
     // Rule 5: enforce one review per listing per user (DB unique index handles it too)
     const existing = await Review.findOne({ listing: listingId, reviewer: reviewerId })

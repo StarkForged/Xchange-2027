@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { getRecentlyViewedAPI } from '../../api/intelligence.api'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { NO_IMAGE_PLACEHOLDER as defaultImage } from '../../constants/placeholderImage'
 
 const fmtPrice = (p) => p?.amount != null ? `₹${p.amount.toLocaleString('en-IN')}` : '—'
@@ -21,10 +21,15 @@ export default function RecentlyViewed({ maxItems = 6, compact = false }) {
   const [loading,  setLoading]  = useState(true)
 
   useEffect(() => {
-    if (!isAuthenticated) { setLoading(false); return }
+    if (!isAuthenticated) return // render returns null when signed out
     let cancelled = false
     getRecentlyViewedAPI()
-      .then(({ listings: data }) => { if (!cancelled) setListings(data || []) })
+      .then(({ listings: data }) => {
+        if (cancelled) return
+        // Older history can hold the same listing twice; keep the most recent view.
+        const seen = new Set()
+        setListings((data || []).filter((l) => !seen.has(l._id) && seen.add(l._id)))
+      })
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }

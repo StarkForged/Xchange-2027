@@ -6,6 +6,7 @@ const Review         = require('../Models/Review')
 const Report         = require('../Models/Report')
 const ModerationLog  = require('../Models/ModerationLog')
 const ApiError       = require('../Utils/ApiError')
+const { str, searchRegex, intParam } = require('../Utils/queryParams')
 const { autoResolveOpenReportsForListing } = require('./adminReport.controller')
 const { applyModerationPenalty }   = require('../Services/trustEngine')
 const { isValidSeverity, inferSeverity } = require('../Utils/moderationSeverity')
@@ -44,9 +45,6 @@ const logEvent = (listing, action, by, reason = '') =>
 exports.getAdminListings = async (req, res, next) => {
   try {
     const {
-      page = 1,
-      limit = 20,
-      search = '',
       status = '',
       category = '',
       minPrice = '',
@@ -55,6 +53,9 @@ exports.getAdminListings = async (req, res, next) => {
       verifiedOnly = '',
       sortBy = 'newest',
     } = req.query
+    const page   = intParam(req.query.page, 1, { max: 100000 })
+    const limit  = intParam(req.query.limit, 20, { max: 100 })
+    const search = str(req.query.search, '', 100)
 
     // Removed listings are soft-deleted and excluded from the default view —
     // an admin has to explicitly filter for status=removed to restore one.
@@ -87,7 +88,7 @@ exports.getAdminListings = async (req, res, next) => {
 
     if (search.trim()) {
       const term  = search.trim()
-      const regex = new RegExp(term, 'i')
+      const regex = searchRegex(term)
       const orClauses = [{ title: regex }]
       if (mongoose.Types.ObjectId.isValid(term)) orClauses.push({ _id: term })
 
@@ -217,8 +218,9 @@ exports.getListingReports = async (req, res, next) => {
 
 exports.hideListing = async (req, res, next) => {
   try {
-    const { reason, note = '' } = req.body
-    if (!HIDE_REASON_LABELS[reason]) {
+    const { reason } = req.body
+    const note = str(req.body?.note, '', 1000)
+    if (typeof reason !== 'string' || !Object.hasOwn(HIDE_REASON_LABELS, reason)) {
       throw new ApiError(400, `reason must be one of: ${Object.keys(HIDE_REASON_LABELS).join(', ')}`)
     }
     if (reason === 'other' && !note.trim()) {
@@ -274,13 +276,17 @@ exports.unhideListing = async (req, res, next) => {
 
 exports.removeListing = async (req, res, next) => {
   try {
-    const { confirm, reason = '', severity, category } = req.body
+    const { confirm, severity, category } = req.body
+    const reason = str(req.body?.reason, '', 1000)
     if (confirm !== 'DELETE') {
       throw new ApiError(400, 'Type DELETE to confirm removal')
     }
 
     const listing = await Listing.findById(req.params.id)
     if (!listing) throw new ApiError(404, 'Listing not found')
+    // Removing twice would apply a second moderation strike (two critical
+    // strikes = automatic ban) and overwrite preRemovalStatus with 'removed'.
+    if (listing.status === 'removed') throw new ApiError(400, 'Listing is already removed')
 
     // A listing removal is CONFIRMED moderation — this is the one action
     // (as opposed to "hide", which is provisional/under-review) that feeds
@@ -292,7 +298,7 @@ exports.removeListing = async (req, res, next) => {
     listing.preRemovalStatus = listing.status
     listing.status        = 'removed'
     listing.removedBy     = req.user._id
-    listing.removedReason = reason.trim()
+    listing.removedReason = reason
     listing.removedAt     = new Date()
 
     await listing.save()
@@ -370,8 +376,8 @@ exports.featureListing = async (req, res, next) => {
 
 exports.addAdminNote = async (req, res, next) => {
   try {
-    const { text } = req.body
-    if (!text?.trim()) throw new ApiError(400, 'Note text is required')
+    const text = str(req.body?.text, '', 2000)
+    if (!text) throw new ApiError(400, 'Note text is required')
 
     const listing = await Listing.findById(req.params.id)
     if (!listing) throw new ApiError(404, 'Listing not found')

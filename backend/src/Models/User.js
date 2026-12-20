@@ -23,6 +23,9 @@ const userSchema = new mongoose.Schema(
       minlength: 6,
       select: false,
     },
+    // Set whenever the password changes; tokens issued before this moment are
+    // rejected by the auth middleware (logs out every other session).
+    passwordChangedAt: { type: Date, default: null },
     role: {
       type: String,
       enum: ['buyer', 'seller', 'admin'],
@@ -213,6 +216,10 @@ const userSchema = new mongoose.Schema(
 
 userSchema.pre('save', async function () {
   if (!this.isModified('password')) return
+  // Existing account changing its password → invalidate older tokens. Back-
+  // dated 1s because JWT `iat` is in whole seconds and the fresh token for
+  // this session is issued right after the save.
+  if (!this.isNew) this.passwordChangedAt = new Date(Date.now() - 1000)
   // Set by authFlow.service.js when promoting a PendingRegistration to a
   // real User — that password is already bcrypt-hashed, so hashing it again
   // here would corrupt it and lock the user out. Never set this flag for a
@@ -222,7 +229,15 @@ userSchema.pre('save', async function () {
   this.password = await bcrypt.hash(this.password, salt)
 })
 
+/** True when `iatSeconds` (a JWT's issued-at) predates the last password change. */
+userSchema.methods.tokenIssuedBeforePasswordChange = function (iatSeconds) {
+  if (!this.passwordChangedAt || !iatSeconds) return false
+  return iatSeconds * 1000 < this.passwordChangedAt.getTime()
+}
+
 userSchema.methods.matchPassword = async function (entered) {
+  // Non-string input (e.g. an object smuggled in JSON) would make bcrypt throw.
+  if (typeof entered !== 'string' || !this.password) return false
   return bcrypt.compare(entered, this.password)
 }
 

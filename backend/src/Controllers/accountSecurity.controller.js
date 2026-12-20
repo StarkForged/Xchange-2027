@@ -6,6 +6,7 @@
 
 const ApiError = require('../Utils/ApiError')
 const authFlow = require('../Services/authFlow.service')
+const generateToken = require('../Utils/generateToken')
 
 // ── Forgot Password ───────────────────────────────────────────────────────
 
@@ -43,6 +44,7 @@ exports.resetPassword = async (req, res, next) => {
       throw new ApiError(400, 'Email, resetToken and newPassword are required')
     }
     if (newPassword.length < 6) throw new ApiError(400, 'Password must be at least 6 characters')
+    if (newPassword.length > 72) throw new ApiError(400, 'Password must be at most 72 characters')
 
     await authFlow.resetPassword({ email, resetToken, newPassword })
     res.json({ message: 'Password reset successful. Please log in with your new password.' })
@@ -85,9 +87,12 @@ exports.confirmChangePassword = async (req, res, next) => {
     const { resetToken, newPassword } = req.body
     if (!resetToken || !newPassword) throw new ApiError(400, 'resetToken and newPassword are required')
     if (newPassword.length < 6) throw new ApiError(400, 'Password must be at least 6 characters')
+    if (newPassword.length > 72) throw new ApiError(400, 'Password must be at most 72 characters')
 
     await authFlow.confirmChangePassword(req.user, { resetToken, newPassword })
-    res.json({ message: 'Password changed successfully' })
+    // Changing the password signs out every other session (older tokens are
+    // rejected) — hand this session a fresh token so it stays signed in.
+    res.json({ message: 'Password changed successfully', token: generateToken(req.user._id) })
   } catch (err) {
     next(err)
   }

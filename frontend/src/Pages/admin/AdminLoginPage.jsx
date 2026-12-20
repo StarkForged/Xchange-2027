@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Navigate } from 'react-router-dom'
 import { adminLoginAPI } from '../../api/admin.api'
-import useAdminStore from '../../store/adminAuth.Store'
+import useAdminStore from '../../Store/adminAuth.Store'
 
 export default function AdminLoginPage() {
   const navigate = useNavigate()
@@ -12,10 +12,9 @@ export default function AdminLoginPage() {
   const [error,    setError]    = useState('')
   const [loading,  setLoading]  = useState(false)
 
-  if (isAuthenticated) {
-    navigate('/admin/dashboard', { replace: true })
-    return null
-  }
+  // Redirect declaratively: calling navigate() during render updates the
+  // router while this component is rendering (React warns about that).
+  if (isAuthenticated) return <Navigate to="/admin/dashboard" replace />
 
   const handleSubmit = async (e) => {
     e.preventDefault()

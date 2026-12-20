@@ -33,14 +33,11 @@ export default function SearchableSelect({
     return () => document.removeEventListener('mousedown', handlePointerDown)
   }, [open])
 
-  useEffect(() => {
-    setHighlight(0)
-  }, [query, open])
-
   const openDropdown = () => {
     if (disabled) return
     setOpen(true)
     setQuery('')
+    setHighlight(0)
     requestAnimationFrame(() => inputRef.current?.focus())
   }
 
@@ -91,7 +88,7 @@ export default function SearchableSelect({
             ref={inputRef}
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setHighlight(0) }}
             onKeyDown={handleKeyDown}
             placeholder="Type to search…"
             className="w-full px-3 py-2 text-sm border-b border-gray-200 focus:outline-none"

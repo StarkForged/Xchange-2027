@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { categories } from '../../mock/categories'
 import { createListing } from '../../features/listings/listings.service'
-import useAuthStore from '../../store/auth.Store'
-import SearchableSelect from '../../components/ui/SearchableSelect'
+import SearchableSelect from '../../Components/ui/SearchableSelect'
 
 // All 28 states + 8 union territories of India, each mapped to its major
 // cities and (where available) neighbourhood-level areas. State/City/Area
@@ -196,7 +195,6 @@ const initialForm = {
 
 export default function CreateListingPage() {
   const navigate = useNavigate()
-  const { user } = useAuthStore()
 
   const [form, setForm] = useState(initialForm)
   const [attributes, setAttributes] = useState({})

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom'
-import useAuthStore from '../store/auth.Store'
-import useNotificationStore from '../store/notification.Store'
+import useAuthStore from '../Store/auth.Store'
+import useNotificationStore from '../Store/notification.Store'
 import defaultAvatar from '../assets/images/default-avatar.jpg'
 
 const NAV_MAIN = [

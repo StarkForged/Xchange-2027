@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { getProfileAPI } from '../../api/auth.api'
 import { verifyPhoneAPI, appealModerationAPI } from '../../api/user.api'
-import { TrustHero } from '../../components/trust/SellerReputationCard'
+import { TrustHero } from '../../Components/trust/SellerReputationCard'
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Trust Centre (Phase 12D.1) — the single, private place an account owner
@@ -117,6 +117,8 @@ export default function TrustCentrePage() {
     }
   }, [])
 
+  // Fetch on mount: load() is a data fetch (also reused for refresh), not derived state.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load() }, [load])
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3500) }

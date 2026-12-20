@@ -1,5 +1,5 @@
 import { Navigate, Outlet } from 'react-router-dom'
-import useAdminStore from '../store/adminAuth.Store'
+import useAdminStore from '../Store/adminAuth.Store'
 
 export default function AdminRoute() {
   const { isAuthenticated } = useAdminStore()

@@ -68,6 +68,9 @@ const listingSchema = new mongoose.Schema(
     preRemovalStatus: { type: String, default: null },
     // Future-ready featured-listing flag
     featured: { type: Boolean, default: false },
+    // Set when an account suspension/ban paused this listing, so reactivation
+    // resumes only those — never listings the seller paused on purpose.
+    pausedBySuspension: { type: Boolean, default: false },
     featuredUntil: { type: Date, default: null },
     featuredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     featuredReason: { type: String, default: '' },

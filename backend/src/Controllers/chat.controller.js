@@ -39,12 +39,17 @@ exports.getOrCreateChat = async (req, res, next) => {
     if (listing.status === 'paused') {
       throw new ApiError(400, 'This listing is currently paused')
     }
+    // Moderated listings are invisible to buyers; don't let a direct API call
+    // open a fresh conversation on one.
+    if (listing.status === 'removed' || listing.isHidden) {
+      throw new ApiError(404, 'Listing not found')
+    }
 
     // Atomic: find-or-create in one round trip using the unique chatKey
     const chat = await Chat.findOneAndUpdate(
       { chatKey },
       { $setOnInsert: { listing: listingId, participants: [buyerId, sellerId], chatKey } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     ).populate('participants', 'name _id')
 
     res.json({ chat })
@@ -98,7 +103,9 @@ exports.getMessages = async (req, res, next) => {
 exports.deleteMessage = async (req, res, next) => {
   try {
     const { chatId, messageId } = req.params
-
+    // Participant check first: no probing message ids in other people's chats.
+    const chat = await Chat.exists({ _id: chatId, participants: req.user._id })
+    if (!chat) throw new ApiError(404, 'Message not found')
     const message = await Message.findOne({ _id: messageId, chat: chatId })
     if (!message) throw new ApiError(404, 'Message not found')
 
@@ -112,6 +119,11 @@ exports.deleteMessage = async (req, res, next) => {
     message.deletedAt = new Date()
     message.text      = 'This message was deleted'
     await message.save()
+    // Keep the sidebar preview in sync when the latest message is deleted.
+    await Chat.updateOne(
+      { _id: message.chat, 'lastMessage.sender': message.sender, 'lastMessage.createdAt': message.createdAt },
+      { $set: { 'lastMessage.text': 'This message was deleted' } }
+    )
 
     res.json({ success: true })
   } catch (err) {

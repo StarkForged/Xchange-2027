@@ -2,6 +2,10 @@
  * Thin controller layer for the Admin Analytics Dashboard (Phase 12E) — every
  * calculation lives in analytics.service.js / dashboard.service.js; this file
  * only wires HTTP requests to those services and shapes CSV export downloads.
+ *
+ * overview, users, listings, transactions, reviews, reports and trust accept
+ * optional ?days= (1–730, default 30) and ?category= (exact category name);
+ * see parseAnalyticsFilters in analytics.service.js for what each applies to.
  */
 
 const User    = require('../Models/User')
@@ -17,49 +21,49 @@ const dashboard = require('../Services/dashboard.service')
 // ── GET /api/admin/analytics/overview ────────────────────────────────────────
 exports.getOverview = async (req, res, next) => {
   try {
-    res.json(await dashboard.getOverview())
+    res.json(await dashboard.getOverview(analytics.parseAnalyticsFilters(req.query)))
   } catch (err) { next(err) }
 }
 
 // ── GET /api/admin/analytics/users ───────────────────────────────────────────
 exports.getUserAnalytics = async (req, res, next) => {
   try {
-    res.json(await analytics.getUserAnalytics())
+    res.json(await analytics.getUserAnalytics(analytics.parseAnalyticsFilters(req.query)))
   } catch (err) { next(err) }
 }
 
 // ── GET /api/admin/analytics/listings ────────────────────────────────────────
 exports.getListingAnalytics = async (req, res, next) => {
   try {
-    res.json(await analytics.getListingAnalytics())
+    res.json(await analytics.getListingAnalytics(analytics.parseAnalyticsFilters(req.query)))
   } catch (err) { next(err) }
 }
 
 // ── GET /api/admin/analytics/transactions ────────────────────────────────────
 exports.getTransactionAnalytics = async (req, res, next) => {
   try {
-    res.json(await analytics.getTransactionAnalytics())
+    res.json(await analytics.getTransactionAnalytics(analytics.parseAnalyticsFilters(req.query)))
   } catch (err) { next(err) }
 }
 
 // ── GET /api/admin/analytics/reviews ─────────────────────────────────────────
 exports.getReviewAnalytics = async (req, res, next) => {
   try {
-    res.json(await analytics.getReviewAnalytics())
+    res.json(await analytics.getReviewAnalytics(analytics.parseAnalyticsFilters(req.query)))
   } catch (err) { next(err) }
 }
 
 // ── GET /api/admin/analytics/reports ─────────────────────────────────────────
 exports.getReportAnalytics = async (req, res, next) => {
   try {
-    res.json(await analytics.getReportAnalytics())
+    res.json(await analytics.getReportAnalytics(analytics.parseAnalyticsFilters(req.query)))
   } catch (err) { next(err) }
 }
 
 // ── GET /api/admin/analytics/trust ───────────────────────────────────────────
 exports.getTrustAnalytics = async (req, res, next) => {
   try {
-    res.json(await analytics.getTrustAnalytics())
+    res.json(await analytics.getTrustAnalytics(analytics.parseAnalyticsFilters(req.query)))
   } catch (err) { next(err) }
 }
 

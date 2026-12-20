@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
-import Navbar from '../components/layout/Navbar'
+import Navbar from '../Components/layout/Navbar'
 
 // ── Mobile Bottom Navigation ───────────────────────────────────────────────
 

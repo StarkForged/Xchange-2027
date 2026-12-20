@@ -4,13 +4,13 @@ import {
   Smartphone, Car, Building2, Monitor, Armchair, Briefcase, Bike,
   ChevronRight,
 } from 'lucide-react'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { getListingsAPI } from '../../api/listings.api'
 import { addSearchAPI } from '../../api/intelligence.api'
 import { categories } from '../../mock/categories'
-import ListingCard from '../../components/listings/ListingCard'
-import RecentlyViewed from '../../components/listings/RecentlyViewed'
-import RecommendedListings from '../../components/listings/RecommendedListings'
+import ListingCard from '../../Components/listings/ListingCard'
+import RecentlyViewed from '../../Components/listings/RecentlyViewed'
+import RecommendedListings from '../../Components/listings/RecommendedListings'
 
 // ── Constants ──────────────────────────────────────────────────────────────
 

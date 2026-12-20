@@ -19,8 +19,60 @@ const User    = require('../Models/User')
 const Listing = require('../Models/Listing')
 const Review  = require('../Models/Review')
 const Report  = require('../Models/Report')
+const Chat    = require('../Models/Chat')
+const Message = require('../Models/Message')
+const ApiError = require('../Utils/ApiError')
 
 const DAY_MS = 86_400_000
+
+// ── Query filters (?days= & ?category=) ──────────────────────────────────────
+// Every analytics endpoint accepts the same two optional filters. Omitting
+// both reproduces the original behaviour exactly (30-day series, platform-wide).
+
+const DEFAULT_DAYS = 30
+const MAX_DAYS = 730          // 2 × 1Y so the UI can compare against the previous period
+const UNCATEGORIZED = 'Uncategorized'
+
+/**
+ * Validates `req.query` into `{ days, category }`.
+ *   days      integer 1–730, default 30
+ *   category  exact category name; empty or "all" means no filter
+ * Throws ApiError(400) on malformed input rather than silently guessing.
+ */
+function parseAnalyticsFilters(query = {}) {
+  let days = DEFAULT_DAYS
+  if (query.days !== undefined && query.days !== '') {
+    const n = Number(query.days)
+    if (!Number.isInteger(n) || n < 1 || n > MAX_DAYS) {
+      throw new ApiError(400, `days must be a whole number between 1 and ${MAX_DAYS}`)
+    }
+    days = n
+  }
+
+  if (query.category !== undefined && typeof query.category !== 'string') {
+    throw new ApiError(400, 'category must be a single value')
+  }
+  let category = (query.category || '').trim()
+  if (category.length > 100) throw new ApiError(400, 'category is too long')
+  if (!category || category.toLowerCase() === 'all') category = null
+
+  return { days, category }
+}
+
+/** Mongo match for listings in the selected category ({} when unfiltered).
+ *  "Uncategorized" is how the breakdowns label listings without a category. */
+function listingCategoryMatch(category) {
+  if (!category) return {}
+  return { 'category.name': category === UNCATEGORIZED ? null : category }
+}
+
+/** Match for documents that point at a listing (reviews, reports) — limited
+ *  to listings in the selected category. Returns {} when unfiltered. */
+async function linkedListingMatch(category) {
+  if (!category) return {}
+  const ids = await Listing.distinct('_id', listingCategoryMatch(category))
+  return { listing: { $in: ids } }
+}
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
@@ -74,14 +126,15 @@ function trustTierSeries(rows) {
 
 // ── User Analytics ────────────────────────────────────────────────────────────
 
-async function getUserAnalytics() {
+// Users have no category, so only `days` applies here.
+async function getUserAnalytics({ days = DEFAULT_DAYS } = {}) {
   const todayStart = startOfDay()
-  const since30 = daysAgo(30)
+  const since = daysAgo(days)
 
   const [
     totalBuyers, totalSellers, verifiedSellers,
     newToday, activeToday, suspended, banned,
-    registrations, tierRows, roleRows,
+    registrations, tierRows, roleRows, heatmap,
   ] = await Promise.all([
     User.countDocuments({ role: 'buyer' }),
     User.countDocuments({ role: 'seller' }),
@@ -91,7 +144,7 @@ async function getUserAnalytics() {
     User.countDocuments({ accountStatus: 'suspended' }),
     User.countDocuments({ accountStatus: 'banned' }),
     User.aggregate([
-      { $match: { createdAt: { $gte: since30 }, role: { $ne: 'admin' } } },
+      { $match: { createdAt: { $gte: since }, role: { $ne: 'admin' } } },
       { $group: { _id: DATE_GROUP('$createdAt'), count: { $sum: 1 } } },
     ]),
     User.aggregate([
@@ -102,38 +155,102 @@ async function getUserAnalytics() {
       { $match: { role: { $ne: 'admin' } } },
       { $group: { _id: '$role', count: { $sum: 1 } } },
     ]),
+    messageHeatmap(since),
   ])
 
   return {
+    filters: { days, category: null },
     cards: { totalBuyers, totalSellers, verifiedSellers, newToday, activeToday, suspended, banned },
     charts: {
-      registrations: fillDaySeries(registrations, 30),
+      registrations: fillDaySeries(registrations, days),
       roleRatio: roleRows.map((r) => ({ name: r._id === 'buyer' ? 'Buyers' : 'Sellers', value: r.count })),
       verificationDistribution: [
         { name: 'Verified Sellers', value: verifiedSellers },
         { name: 'Unverified Sellers', value: Math.max(totalSellers - verifiedSellers, 0) },
       ],
       trustTierDistribution: trustTierSeries(tierRows),
+      activityHeatmap: heatmap,
     },
   }
 }
 
+// Member activity happens in India; bucket by IST so "9 pm" means 9 pm.
+const ACTIVITY_TZ = 'Asia/Kolkata'
+
+// Messages per weekday × hour (IST) over the window — when members are active.
+// 0 = Monday … 6 = Sunday; hour 0–23.
+async function messageHeatmap(since) {
+  const rows = await Message.aggregate([
+    { $match: { createdAt: { $gte: since } } },
+    { $group: {
+      _id: {
+        dow:  { $isoDayOfWeek: { date: '$createdAt', timezone: ACTIVITY_TZ } },
+        hour: { $hour: { date: '$createdAt', timezone: ACTIVITY_TZ } },
+      },
+      count: { $sum: 1 },
+    } },
+  ])
+  return rows.map((r) => ({ day: r._id.dow - 1, hour: r._id.hour, count: r.count }))
+}
+
+// Location fields are free text; normalise whitespace/case so "gujarat " and
+// "Gujarat" land in one state. Display casing comes from the client's map.
+const STATE_KEY = { $trim: { input: { $toLower: { $ifNull: ['$location.state', ''] } } } }
+const CITY_NAME = { $trim: { input: { $ifNull: ['$location.city', ''] } } }
+
+// Per-state marketplace figures for the map (category-filterable).
+async function listingsByState(cat) {
+  const rows = await Listing.aggregate([
+    { $match: { ...cat, status: { $ne: 'removed' } } },
+    { $group: {
+      _id: { state: STATE_KEY, city: { $toLower: CITY_NAME } },
+      cityName: { $first: CITY_NAME },
+      listings: { $sum: 1 },
+      active: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'active'] }, { $ne: ['$isHidden', true] }] }, 1, 0] } },
+      deals: { $sum: { $cond: [{ $ne: [{ $ifNull: ['$transaction.completedAt', null] }, null] }, 1, 0] } },
+      priceSum: { $sum: '$price.amount' },
+      views: { $sum: '$viewsCount' },
+    } },
+  ])
+  const byState = new Map()
+  for (const r of rows) {
+    const key = r._id.state || ''
+    if (!key) continue
+    const s = byState.get(key) ?? { state: key, listings: 0, active: 0, deals: 0, priceSum: 0, views: 0, cities: [] }
+    s.listings += r.listings; s.active += r.active; s.deals += r.deals
+    s.priceSum += r.priceSum; s.views += r.views
+    if (r.cityName) s.cities.push({ name: r.cityName, listings: r.listings, deals: r.deals })
+    byState.set(key, s)
+  }
+  return [...byState.values()]
+    .map(({ priceSum, cities, ...s }) => ({
+      ...s,
+      avgPrice: s.listings ? round(priceSum / s.listings) : 0,
+      cities: cities.sort((a, b) => b.listings - a.listings).slice(0, 5),
+    }))
+    .sort((a, b) => b.listings - a.listings)
+}
+
 // ── Listing Analytics ─────────────────────────────────────────────────────────
 
-async function getListingAnalytics() {
-  const since30 = daysAgo(30)
+// `category` filters every listing figure except the per-category breakdowns
+// (listingsByCategory / topCategories / mostViewedCategories): those stay
+// complete so the UI can still list and cross-highlight every category.
+async function getListingAnalytics({ days = DEFAULT_DAYS, category = null } = {}) {
+  const since = daysAgo(days)
+  const cat = listingCategoryMatch(category)
 
   const [
     active, sold, removed, underReview, featured,
-    avgPriceAgg, byCategory, createdSeries, byCategoryViews,
+    avgPriceAgg, byCategory, createdSeries, byCategoryViews, byState, priceRows,
   ] = await Promise.all([
-    Listing.countDocuments({ status: 'active', isHidden: { $ne: true } }),
-    Listing.countDocuments({ status: 'sold' }),
-    Listing.countDocuments({ status: 'removed' }),
-    Listing.countDocuments({ isHidden: true, status: { $ne: 'removed' } }),
-    Listing.countDocuments({ featured: true }),
+    Listing.countDocuments({ ...cat, status: 'active', isHidden: { $ne: true } }),
+    Listing.countDocuments({ ...cat, status: 'sold' }),
+    Listing.countDocuments({ ...cat, status: 'removed' }),
+    Listing.countDocuments({ ...cat, isHidden: true, status: { $ne: 'removed' } }),
+    Listing.countDocuments({ ...cat, featured: true }),
     Listing.aggregate([
-      { $match: { status: { $ne: 'removed' } } },
+      { $match: { ...cat, status: { $ne: 'removed' } } },
       { $group: { _id: null, avg: { $avg: '$price.amount' } } },
     ]),
     Listing.aggregate([
@@ -142,7 +259,7 @@ async function getListingAnalytics() {
       { $sort: { count: -1 } },
     ]),
     Listing.aggregate([
-      { $match: { createdAt: { $gte: since30 } } },
+      { $match: { ...cat, createdAt: { $gte: since } } },
       { $group: { _id: DATE_GROUP('$createdAt'), count: { $sum: 1 } } },
     ]),
     Listing.aggregate([
@@ -150,11 +267,25 @@ async function getListingAnalytics() {
       { $group: { _id: '$category.name', views: { $sum: '$viewsCount' } } },
       { $sort: { views: -1 } },
     ]),
+    listingsByState(cat),
+    // Price spread per category (all categories, like the other breakdowns)
+    Listing.aggregate([
+      { $match: { status: { $ne: 'removed' }, 'price.amount': { $gt: 0 } } },
+      { $group: {
+        _id: '$category.name',
+        min: { $min: '$price.amount' }, max: { $max: '$price.amount' },
+        avg: { $avg: '$price.amount' },
+        median: { $median: { input: '$price.amount', method: 'approximate' } },
+        count: { $sum: 1 },
+      } },
+      { $sort: { avg: -1 } },
+    ]),
   ])
 
   // Status distribution — mirrors the same bucket precedence the admin UI
   // already uses (removed > under review > raw status).
   const statusBuckets = await Listing.aggregate([
+    ...(category ? [{ $match: cat }] : []),
     {
       $project: {
         bucket: {
@@ -175,16 +306,22 @@ async function getListingAnalytics() {
   ])
 
   return {
+    filters: { days, category },
     cards: {
       active, sold, removed, underReview, featured,
       averagePrice: round(avgPriceAgg[0]?.avg || 0),
     },
     charts: {
-      listingsByCategory: byCategory.map((c) => ({ name: c._id || 'Uncategorized', value: c.count })),
-      listingsCreatedOverTime: fillDaySeries(createdSeries, 30),
+      listingsByCategory: byCategory.map((c) => ({ name: c._id || UNCATEGORIZED, value: c.count })),
+      listingsCreatedOverTime: fillDaySeries(createdSeries, days),
       statusDistribution: statusBuckets.map((s) => ({ name: s._id, value: s.count })),
-      topCategories: byCategory.slice(0, 5).map((c) => ({ name: c._id || 'Uncategorized', value: c.count })),
-      mostViewedCategories: byCategoryViews.slice(0, 5).map((c) => ({ name: c._id || 'Uncategorized', value: c.views || 0 })),
+      topCategories: byCategory.slice(0, 5).map((c) => ({ name: c._id || UNCATEGORIZED, value: c.count })),
+      mostViewedCategories: byCategoryViews.slice(0, 5).map((c) => ({ name: c._id || UNCATEGORIZED, value: c.views || 0 })),
+      byState,
+      priceByCategory: priceRows.map((p) => ({
+        name: p._id || UNCATEGORIZED, count: p.count,
+        min: round(p.min), max: round(p.max), avg: round(p.avg), median: round(p.median),
+      })),
     },
   }
 }
@@ -193,37 +330,40 @@ async function getListingAnalytics() {
 // "Transactions" live embedded on Listing.transaction — there is no separate
 // collection, so every figure here is derived straight from Listing.
 
-async function getTransactionAnalytics() {
-  const since30 = daysAgo(30)
+async function getTransactionAnalytics({ days = DEFAULT_DAYS, category = null } = {}) {
+  const since = daysAgo(days)
+  const cat = listingCategoryMatch(category)
 
   const [
     successful, cancelled,
     completedSeries, cancelledSeries,
-    durationAgg,
+    durationAgg, funnel,
   ] = await Promise.all([
-    Listing.countDocuments({ 'transaction.completedAt': { $ne: null } }),
-    Listing.countDocuments({ 'transaction.cancelled': true }),
+    Listing.countDocuments({ ...cat, 'transaction.completedAt': { $ne: null } }),
+    Listing.countDocuments({ ...cat, 'transaction.cancelled': true }),
     Listing.aggregate([
-      { $match: { 'transaction.completedAt': { $gte: since30, $ne: null } } },
+      { $match: { ...cat, 'transaction.completedAt': { $gte: since, $ne: null } } },
       { $group: { _id: DATE_GROUP('$transaction.completedAt'), count: { $sum: 1 } } },
     ]),
     Listing.aggregate([
-      { $match: { 'transaction.cancelledAt': { $gte: since30, $ne: null } } },
+      { $match: { ...cat, 'transaction.cancelledAt': { $gte: since, $ne: null } } },
       { $group: { _id: DATE_GROUP('$transaction.cancelledAt'), count: { $sum: 1 } } },
     ]),
     // Average time from listing creation to deal completion — the only
     // "start" timestamp the schema actually records; labelled transparently
     // in the UI rather than implying a precise in-transaction duration.
     Listing.aggregate([
-      { $match: { 'transaction.completedAt': { $ne: null } } },
+      { $match: { ...cat, 'transaction.completedAt': { $ne: null } } },
       { $project: { durationMs: { $subtract: ['$transaction.completedAt', '$createdAt'] } } },
       { $group: { _id: null, avg: { $avg: '$durationMs' } } },
     ]),
+    dealFunnel(cat),
   ])
 
   const avgCompletionDays = durationAgg[0]?.avg ? round(durationAgg[0].avg / DAY_MS, 1) : 0
 
   return {
+    filters: { days, category },
     cards: {
       successful,
       cancelled,
@@ -231,26 +371,51 @@ async function getTransactionAnalytics() {
       avgCompletionDays,
     },
     charts: {
-      transactionsOverTime: fillDaySeries(completedSeries, 30),
+      transactionsOverTime: fillDaySeries(completedSeries, days),
       completionVsCancellation: [
         { name: 'Completed', value: successful },
         { name: 'Cancelled', value: cancelled },
       ],
-      cancelledOverTime: fillDaySeries(cancelledSeries, 30),
+      cancelledOverTime: fillDaySeries(cancelledSeries, days),
+      funnel,
     },
   }
 }
 
-// ── Review Analytics ──────────────────────────────────────────────────────────
+// Listing → buyer interest → sold → completed → reviewed. Each stage is a
+// subset of the one before, counted per listing (all time, category-aware).
+async function dealFunnel(cat) {
+  const listingIds = await Listing.distinct('_id', { ...cat, status: { $ne: 'removed' } })
+  const inSet = { $in: listingIds }
+  const [withChat, sold, completed, reviewed] = await Promise.all([
+    Chat.distinct('listing', { listing: inSet }).then((ids) => ids.length),
+    Listing.countDocuments({ _id: inSet, 'transaction.buyer': { $ne: null } }),
+    Listing.countDocuments({ _id: inSet, 'transaction.completedAt': { $ne: null } }),
+    Review.distinct('listing', { listing: inSet }).then((ids) => ids.length),
+  ])
+  return [
+    { stage: 'Listed', value: listingIds.length },
+    { stage: 'Got a buyer chat', value: withChat },
+    { stage: 'Buyer selected', value: sold },
+    { stage: 'Deal completed', value: completed },
+    { stage: 'Reviewed', value: reviewed },
+  ]
+}
 
-async function getReviewAnalytics() {
+// ── Review Analytics ──────────────────────────────────────────────────────────
+// No day series here, so `days` is accepted but unused. `category` limits
+// reviews to those left on listings in that category.
+
+async function getReviewAnalytics({ days = DEFAULT_DAYS, category = null } = {}) {
+  const linked = await linkedListingMatch(category)
+  const cat = listingCategoryMatch(category)
   const [totalReviews, ratingRows, avgAgg, completedDealListings] = await Promise.all([
-    Review.countDocuments(),
-    Review.aggregate([{ $group: { _id: '$rating', count: { $sum: 1 } } }]),
-    Review.aggregate([{ $group: { _id: null, avg: { $avg: '$rating' } } }]),
+    Review.countDocuments(linked),
+    Review.aggregate([...(category ? [{ $match: linked }] : []), { $group: { _id: '$rating', count: { $sum: 1 } } }]),
+    Review.aggregate([...(category ? [{ $match: linked }] : []), { $group: { _id: null, avg: { $avg: '$rating' } } }]),
     // Every completed transaction has up to 2 review "slots" (buyer + seller).
     // Pending = slots not yet filled — a real, derivable figure, not a guess.
-    Listing.countDocuments({ 'transaction.completedAt': { $ne: null } }),
+    Listing.countDocuments({ ...cat, 'transaction.completedAt': { $ne: null } }),
   ])
 
   const expectedReviewSlots = completedDealListings * 2
@@ -262,6 +427,7 @@ async function getReviewAnalytics() {
   }))
 
   return {
+    filters: { days, category },
     cards: {
       submitted: totalReviews,
       averageRating: round(avgAgg[0]?.avg || 0, 1),
@@ -275,22 +441,26 @@ async function getReviewAnalytics() {
 
 const OPEN_STATUSES = ['submitted', 'in_review', 'waiting_for_evidence']
 
-async function getReportAnalytics() {
-  const since30 = daysAgo(30)
+// With a category, only reports about listings in that category count
+// (user/chat/review reports have no category, so they drop out).
+async function getReportAnalytics({ days = DEFAULT_DAYS, category = null } = {}) {
+  const since = daysAgo(days)
+  const linked = await linkedListingMatch(category)
+  const pre = category ? [{ $match: linked }] : []
 
   const [
     total, underReview, resolved, dismissed, openTotal,
     reasonRows, priorityRows, overTimeRows,
   ] = await Promise.all([
-    Report.countDocuments(),
-    Report.countDocuments({ status: 'in_review' }),
-    Report.countDocuments({ status: 'resolved' }),
-    Report.countDocuments({ status: 'dismissed' }),
-    Report.countDocuments({ status: { $in: OPEN_STATUSES } }),
-    Report.aggregate([{ $group: { _id: '$reason', count: { $sum: 1 } } }, { $sort: { count: -1 } }]),
-    Report.aggregate([{ $group: { _id: '$priority', count: { $sum: 1 } } }]),
+    Report.countDocuments(linked),
+    Report.countDocuments({ ...linked, status: 'in_review' }),
+    Report.countDocuments({ ...linked, status: 'resolved' }),
+    Report.countDocuments({ ...linked, status: 'dismissed' }),
+    Report.countDocuments({ ...linked, status: { $in: OPEN_STATUSES } }),
+    Report.aggregate([...pre, { $group: { _id: '$reason', count: { $sum: 1 } } }, { $sort: { count: -1 } }]),
+    Report.aggregate([...pre, { $group: { _id: '$priority', count: { $sum: 1 } } }]),
     Report.aggregate([
-      { $match: { createdAt: { $gte: since30 } } },
+      { $match: { ...linked, createdAt: { $gte: since } } },
       { $group: { _id: DATE_GROUP('$createdAt'), count: { $sum: 1 } } },
     ]),
   ])
@@ -298,10 +468,11 @@ async function getReportAnalytics() {
   const priorityMap = new Map(priorityRows.map((r) => [r._id, r.count]))
 
   return {
+    filters: { days, category },
     cards: { total, open: openTotal, underReview, resolved, dismissed },
     charts: {
       byReason: reasonRows.map((r) => ({ name: r._id, value: r.count })),
-      overTime: fillDaySeries(overTimeRows, 30),
+      overTime: fillDaySeries(overTimeRows, days),
       priorityDistribution: ['critical', 'high', 'medium', 'low'].map((p) => ({
         name: p.charAt(0).toUpperCase() + p.slice(1), value: priorityMap.get(p) || 0,
       })),
@@ -311,8 +482,9 @@ async function getReportAnalytics() {
 
 // ── Trust Analytics ───────────────────────────────────────────────────────────
 
-async function getTrustAnalytics() {
-  const since30 = daysAgo(30)
+// Trust is a property of users, not listings, so only `days` applies.
+async function getTrustAnalytics({ days = DEFAULT_DAYS } = {}) {
+  const since = daysAgo(days)
 
   const [
     avgTrustAgg, verifiedMembers, permanentBans,
@@ -339,7 +511,7 @@ async function getTrustAnalytics() {
     // delta entries, not a synthetic curve.
     User.aggregate([
       { $unwind: '$trustHistory' },
-      { $match: { 'trustHistory.createdAt': { $gte: since30 } } },
+      { $match: { 'trustHistory.createdAt': { $gte: since } } },
       { $group: { _id: DATE_GROUP('$trustHistory.createdAt'), netDelta: { $sum: '$trustHistory.delta' } } },
     ]),
     // Confirmed moderation actions platform-wide, grouped by severity.
@@ -351,7 +523,7 @@ async function getTrustAnalytics() {
 
   const growthMap = new Map(growthRows.map((r) => [r._id, r.netDelta]))
   const trustGrowth = []
-  for (let i = 29; i >= 0; i--) {
+  for (let i = days - 1; i >= 0; i--) {
     const d = daysAgo(i)
     const key = d.toISOString().split('T')[0]
     trustGrowth.push({ date: key, netDelta: round(growthMap.get(key) || 0, 1) })
@@ -360,6 +532,7 @@ async function getTrustAnalytics() {
   const modMap = new Map(moderationRows.map((r) => [r._id, r.count]))
 
   return {
+    filters: { days, category: null },
     cards: {
       averageTrust: round(avgTrustAgg[0]?.avg || 0),
       verifiedMembers,
@@ -378,6 +551,9 @@ async function getTrustAnalytics() {
 }
 
 module.exports = {
+  parseAnalyticsFilters,
+  listingCategoryMatch,
+  linkedListingMatch,
   startOfDay,
   daysAgo,
   fillDaySeries,

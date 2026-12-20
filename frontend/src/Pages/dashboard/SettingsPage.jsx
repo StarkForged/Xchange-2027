@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { getProfileAPI, updateProfileAPI } from '../../api/auth.api'
-import ChangePasswordModal from '../../components/auth/ChangePasswordModal'
-import ChangeEmailModal from '../../components/auth/ChangeEmailModal'
+import ChangePasswordModal from '../../Components/auth/ChangePasswordModal'
+import ChangeEmailModal from '../../Components/auth/ChangeEmailModal'
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 

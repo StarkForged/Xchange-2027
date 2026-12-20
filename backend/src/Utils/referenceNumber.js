@@ -10,7 +10,7 @@ async function generateReferenceNumber() {
   const counter = await Counter.findOneAndUpdate(
     { _id: counterId },
     { $inc: { seq: 1 } },
-    { new: true, upsert: true }
+    { returnDocument: 'after', upsert: true }
   )
 
   const seq = String(counter.seq).padStart(6, '0')

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { getMyListingsAPI, updateListingStatusAPI, getChatParticipantsAPI } from '../../api/listings.api'
 import { NO_IMAGE_PLACEHOLDER as defaultImage } from '../../constants/placeholderImage'
 import defaultAvatar from '../../assets/images/default-avatar.jpg'
-import ModerationStatusCard from '../../components/listings/ModerationStatusCard'
+import ModerationStatusCard from '../../Components/listings/ModerationStatusCard'
 
 // Admin moderation (Under Review / Removed) is a separate concept from the
 // seller-controlled status (active/paused/sold) and always takes precedence

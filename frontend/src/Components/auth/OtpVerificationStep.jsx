@@ -47,7 +47,7 @@ export default function OtpVerificationStep({
   const [resending, setResending] = useState(false)
   const [error, setError] = useState('')
   const [fatal, setFatal] = useState(false)
-  const [now, setNow] = useState(Date.now())
+  const [now, setNow] = useState(() => Date.now())
   const [attemptKey, setAttemptKey] = useState(0) // bumped to remount OtpInput and re-focus box 1
   const submittedRef = useRef(false)
 

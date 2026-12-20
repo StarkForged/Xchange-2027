@@ -10,14 +10,16 @@ export const getAdminChartDataAPI = () =>
   adminApi.get('/admin/charts').then((r) => r.data)
 
 // ── Analytics Dashboard (Phase 12E) ──────────────────────────────────────────
+// The analytics getters below accept optional params { days, category }:
+// days 1–730 (default 30), category = exact category name (omit for all).
 
-export const getAnalyticsOverviewAPI     = () => adminApi.get('/admin/analytics/overview').then((r) => r.data)
-export const getUserAnalyticsAPI         = () => adminApi.get('/admin/analytics/users').then((r) => r.data)
-export const getListingAnalyticsAPI      = () => adminApi.get('/admin/analytics/listings').then((r) => r.data)
-export const getTransactionAnalyticsAPI  = () => adminApi.get('/admin/analytics/transactions').then((r) => r.data)
-export const getReviewAnalyticsAPI       = () => adminApi.get('/admin/analytics/reviews').then((r) => r.data)
-export const getReportAnalyticsAPI       = () => adminApi.get('/admin/analytics/reports').then((r) => r.data)
-export const getTrustAnalyticsAPI        = () => adminApi.get('/admin/analytics/trust').then((r) => r.data)
+export const getAnalyticsOverviewAPI     = (params) => adminApi.get('/admin/analytics/overview', { params }).then((r) => r.data)
+export const getUserAnalyticsAPI         = (params) => adminApi.get('/admin/analytics/users', { params }).then((r) => r.data)
+export const getListingAnalyticsAPI      = (params) => adminApi.get('/admin/analytics/listings', { params }).then((r) => r.data)
+export const getTransactionAnalyticsAPI  = (params) => adminApi.get('/admin/analytics/transactions', { params }).then((r) => r.data)
+export const getReviewAnalyticsAPI       = (params) => adminApi.get('/admin/analytics/reviews', { params }).then((r) => r.data)
+export const getReportAnalyticsAPI       = (params) => adminApi.get('/admin/analytics/reports', { params }).then((r) => r.data)
+export const getTrustAnalyticsAPI        = (params) => adminApi.get('/admin/analytics/trust', { params }).then((r) => r.data)
 export const getMarketplaceHealthAPI     = () => adminApi.get('/admin/analytics/health').then((r) => r.data)
 export const getActivityFeedAPI          = (limit = 20) => adminApi.get('/admin/analytics/activity', { params: { limit } }).then((r) => r.data)
 export const getInsightsAPI              = () => adminApi.get('/admin/analytics/insights').then((r) => r.data)

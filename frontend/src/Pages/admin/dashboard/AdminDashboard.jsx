@@ -1,634 +1,709 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
-} from 'recharts'
+  Users, Package, Handshake, Star, Flag, HeartPulse, ShieldCheck, UserPlus, Activity, Ban,
+  EyeOff, Sparkles, Store, BadgeCheck, Timer, XCircle, Percent, IndianRupee, Gavel, Download,
+  ArrowUpRight, ShieldAlert, Clock,
+} from 'lucide-react'
 import {
   getAnalyticsOverviewAPI, getUserAnalyticsAPI, getListingAnalyticsAPI,
   getTransactionAnalyticsAPI, getReviewAnalyticsAPI, getReportAnalyticsAPI,
   getTrustAnalyticsAPI, getMarketplaceHealthAPI, getActivityFeedAPI,
   getInsightsAPI, exportDataAPI,
 } from '../../../api/admin.api'
+import useDashboardFilters from '../../../Store/dashboardFilters.Store'
+import { PbiThemeContext, THEMES } from '../../../Components/powerbi/pbiTheme'
+import {
+  ReportHeader, PageTabs, Slicer, DropdownSlicer, SlicerBar, FilterPane, KpiCard, VisualCard,
+  TrendVisual, ColumnVisual, BarVisual, DonutVisual, GaugeVisual, MatrixTable, ShareBars,
+  BlockShare, ActivityGrid, ReportSkeleton,
+} from '../../../Components/powerbi/PbiVisuals'
+import { IndiaTileMap, FunnelVisual, PriceRangeVisual, WeekHeatmap } from '../../../Components/powerbi/PbiGeoVisuals'
+import { mapTableRows, heatmapTableRows } from '../../../Components/powerbi/pbiGeo'
+import {
+  DATE_RANGES, fmtNum, fmtINR, fmtPct, lastDays, sumKey, periodDelta, timeAgo,
+} from '../../../Components/powerbi/pbiUtils'
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Admin Analytics & Platform Dashboard (Phase 12E)
+// Admin Analytics — Power BI–style report (dark theme)
 //
-// Every number on this page comes from the analytics/dashboard services on
-// the backend (backend/src/Services/analytics.service.js,
-// dashboard.service.js) — real Mongo aggregations, no client-side crunching
-// of raw record lists and no hardcoded/fake values.
+// Every number still comes from the Phase 12E analytics/dashboard services
+// (backend/src/Services/analytics.service.js, dashboard.service.js). The
+// report requests them with the slicers as query params:
+//   • Period (7D–1Y) asks for ?days= twice the range, so every period has a
+//     full previous period for its delta; charts show the latest half.
+//   • Category is sent as ?category= and filters every listing-based figure
+//     (listings, deals, reviews and reports on those listings). Users and
+//     trust have no category and stay platform-wide. Category breakdowns
+//     stay complete so the selected category can be cross-highlighted.
 // ═══════════════════════════════════════════════════════════════════════════
 
-const shortDate = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
-const CHART_TOOLTIP = { contentStyle: { backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: 10, fontSize: 12 }, labelStyle: { color: '#94a3b8' } }
-const PIE_COLORS = ['#6366f1', '#818cf8', '#a5b4fc', '#c7d2fe', '#4f46e5', '#312e81']
+const theme = THEMES.dark
+const SCOPE = 'admin'
 
-// ── Reusable primitives ──────────────────────────────────────────────────────
-
-function ic(d, extra) {
-  return () => (
-    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d={d} />
-      {extra}
-    </svg>
-  )
-}
-
-const Icons = {
-  users:     ic('M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z'),
-  listings:  ic('M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2'),
-  deal:      ic('M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z'),
-  review:    ic('M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z'),
-  report:    ic('M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9'),
-  eye:       ic('M15 12a3 3 0 11-6 0 3 3 0 016 0z', <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />),
-  ban:       ic('M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636'),
-  heart:     ic('M12 21C7 16.5 3 12.9 3 8.6 3 5.5 5.4 3 8.4 3c1.7 0 3.3.9 4.2 2.3C13.5 3.9 15.1 3 16.8 3 19.8 3 22 5.5 22 8.6c0 4.3-4 7.9-9 12.4z'),
-  verified:  ic('M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z'),
-  bolt:      ic('M13 10V3L4 14h7v7l9-11h-7z'),
-  store:     ic('M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z'),
-  clock:     ic('M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z'),
-  download:  ic('M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3'),
-  spark:     ic('M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 10l-5.714 2.143L13 19l-2.286-6.857L5 10l5.714-2.143L13 1z'),
-  pulse:     ic('M3 12h4l3 8 4-16 3 8h4'),
-}
-
-function TrendPill({ today, positiveIsGood = true }) {
-  if (today == null) return null
-  if (today === 0) return <span className="text-[10px] font-semibold text-slate-500">No change today</span>
-  const good = positiveIsGood ? today > 0 : today < 0
-  return (
-    <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${good ? 'bg-emerald-500/10 text-emerald-400' : 'bg-amber-500/10 text-amber-400'}`}>
-      {today > 0 ? '↑' : '↓'} {Math.abs(today)} today
-    </span>
-  )
-}
-
-function SummaryCard({ label, value, today, icon, accent = 'indigo' }) {
-  const accents = {
-    indigo: 'bg-indigo-500/10 text-indigo-400',
-    emerald: 'bg-emerald-500/10 text-emerald-400',
-    amber: 'bg-amber-500/10 text-amber-400',
-    rose: 'bg-rose-500/10 text-rose-400',
-    sky: 'bg-sky-500/10 text-sky-400',
-  }
-  const Icon = icon
-  return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-5 space-y-3 backdrop-blur-sm hover:border-slate-600 transition-colors">
-      <div className="flex items-center justify-between">
-        <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">{label}</p>
-        <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${accents[accent]}`}>
-          {Icon && <Icon />}
-        </div>
-      </div>
-      <div className="space-y-1">
-        <p className="text-3xl font-black text-white leading-none">{value ?? '—'}</p>
-        <TrendPill today={today} />
-      </div>
-    </div>
-  )
-}
-
-function SkeletonCard() {
-  return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-5 animate-pulse space-y-3">
-      <div className="flex items-center justify-between">
-        <div className="h-3 bg-slate-700 rounded w-24" />
-        <div className="w-8 h-8 bg-slate-700 rounded-lg" />
-      </div>
-      <div className="h-8 bg-slate-700 rounded w-20" />
-    </div>
-  )
-}
-
-function ChartCard({ title, subtitle, children, className = '' }) {
-  return (
-    <div className={`bg-slate-800/60 border border-slate-700/50 rounded-2xl p-5 ${className}`}>
-      <div className="mb-4">
-        <p className="text-sm font-bold text-slate-300">{title}</p>
-        {subtitle && <p className="text-[11px] text-slate-500 mt-0.5">{subtitle}</p>}
-      </div>
-      {children}
-    </div>
-  )
-}
-
-// Horizontal bar breakdown — used for every categorical distribution
-// (trust tiers, ratings, reasons, priorities, categories…) instead of a
-// dozen separate pie charts. Reads long labels far better at this density.
-function BarBreakdown({ data, colorClass = 'bg-indigo-500', emptyText = 'No data yet' }) {
-  const max = Math.max(1, ...data.map((d) => d.value))
-  const total = data.reduce((s, d) => s + d.value, 0)
-  if (total === 0) {
-    return <div className="h-32 flex items-center justify-center text-slate-600 text-xs">{emptyText}</div>
-  }
-  return (
-    <div className="space-y-2.5">
-      {data.map((d) => (
-        <div key={d.name} className="space-y-1">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-slate-400 font-medium truncate pr-2">{d.name}</span>
-            <span className="text-slate-300 font-bold flex-shrink-0">{d.value}</span>
-          </div>
-          <div className="w-full h-1.5 bg-slate-700/60 rounded-full overflow-hidden">
-            <div className={`h-full rounded-full ${colorClass} transition-all duration-700`} style={{ width: `${(d.value / max) * 100}%` }} />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function AreaTrend({ data, dataKey = 'count', color = '#6366f1', name = 'Count', gradientId }) {
-  return (
-    <ResponsiveContainer width="100%" height={200}>
-      <AreaChart data={data} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
-        <defs>
-          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor={color} stopOpacity={0.3} />
-            <stop offset="95%" stopColor={color} stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-        <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#64748b' }} tickFormatter={shortDate} interval={6} />
-        <YAxis tick={{ fontSize: 10, fill: '#64748b' }} allowDecimals={false} />
-        <Tooltip {...CHART_TOOLTIP} labelFormatter={shortDate} itemStyle={{ color }} />
-        <Area type="monotone" dataKey={dataKey} name={name} stroke={color} strokeWidth={2} fill={`url(#${gradientId})`} dot={false} />
-      </AreaChart>
-    </ResponsiveContainer>
-  )
-}
-
-function DonutChart({ data }) {
-  const total = data.reduce((s, d) => s + d.value, 0)
-  if (total === 0) return <div className="h-[200px] flex items-center justify-center text-slate-600 text-sm">No data</div>
-  return (
-    <ResponsiveContainer width="100%" height={200}>
-      <PieChart>
-        <Pie data={data} cx="50%" cy="50%" innerRadius={55} outerRadius={80} paddingAngle={3} dataKey="value">
-          {data.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
-        </Pie>
-        <Tooltip {...CHART_TOOLTIP} itemStyle={{ color: '#cbd5e1' }} />
-        <Legend wrapperStyle={{ fontSize: 11, color: '#94a3b8' }} iconType="circle" iconSize={8} />
-      </PieChart>
-    </ResponsiveContainer>
-  )
-}
-
-// Trust growth can swing negative (moderation penalties) — a bar chart with
-// signed color reads far more honestly than an area chart pinned to zero.
-function SignedBarTrend({ data }) {
-  return (
-    <ResponsiveContainer width="100%" height={200}>
-      <BarChart data={data} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-        <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#64748b' }} tickFormatter={shortDate} interval={6} />
-        <YAxis tick={{ fontSize: 10, fill: '#64748b' }} allowDecimals={false} />
-        <Tooltip {...CHART_TOOLTIP} labelFormatter={shortDate} />
-        <Bar dataKey="netDelta" name="Net Trust Change" radius={[3, 3, 3, 3]}>
-          {data.map((d, i) => <Cell key={i} fill={d.netDelta >= 0 ? '#34d399' : '#f43f5e'} />)}
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
-  )
-}
-
-function SectionGrid({ children }) {
-  return <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">{children}</div>
-}
-function ChartGrid({ children }) {
-  return <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">{children}</div>
-}
-
-// ── Health widget ─────────────────────────────────────────────────────────────
-
-function HealthWidget({ health }) {
-  if (!health) return null
-  const color = health.score >= 85 ? 'text-emerald-400' : health.score >= 70 ? 'text-sky-400' : health.score >= 50 ? 'text-amber-400' : 'text-rose-400'
-  const ring  = health.score >= 85 ? '#34d399' : health.score >= 70 ? '#38bdf8' : health.score >= 50 ? '#fbbf24' : '#fb7185'
-
-  return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-6 backdrop-blur-sm">
-      <div className="flex flex-col sm:flex-row items-center gap-6">
-        <div className="relative w-28 h-28 flex-shrink-0">
-          <svg className="w-28 h-28 -rotate-90" viewBox="0 0 112 112">
-            <circle cx="56" cy="56" r="46" fill="none" stroke="#334155" strokeWidth="9" />
-            <circle
-              cx="56" cy="56" r="46" fill="none" stroke={ring} strokeWidth="9"
-              strokeDasharray={`${(health.score / 100) * 289} 289`} strokeLinecap="round"
-              style={{ transition: 'stroke-dasharray 0.8s ease' }}
-            />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <span className={`text-2xl font-black ${color}`}>{health.score}%</span>
-            <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">{health.label}</span>
-          </div>
-        </div>
-        <div className="flex-1 min-w-0 w-full">
-          <p className="text-sm font-bold text-white mb-1">Marketplace Health</p>
-          <p className="text-xs text-slate-400 mb-3">Blended score across transactions, activity, moderation, and trust.</p>
-          <div className="space-y-1.5">
-            {health.reasons?.map((r) => (
-              <div key={r} className="flex items-center gap-2 text-xs text-slate-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 flex-shrink-0" />
-                {r}
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ── Insights + Activity Feed ──────────────────────────────────────────────────
-
-function InsightsPanel({ insights }) {
-  return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-5">
-      <div className="flex items-center gap-2 mb-4">
-        <Icons.spark className="text-amber-400" />
-        <p className="text-sm font-bold text-slate-300">Top Insights</p>
-      </div>
-      {!insights?.length ? (
-        <p className="text-xs text-slate-500">Not enough activity yet to generate insights.</p>
-      ) : (
-        <ul className="space-y-2.5">
-          {insights.map((text, i) => (
-            <li key={i} className="flex items-start gap-2.5 text-xs text-slate-300 leading-relaxed">
-              <span className="mt-0.5 w-4 h-4 rounded-full bg-indigo-500/15 text-indigo-400 flex items-center justify-center flex-shrink-0 text-[9px] font-bold">{i + 1}</span>
-              {text}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
-
-const ACTIVITY_META = {
-  moderation:  { icon: '🛡️', color: 'text-amber-400' },
-  report:      { icon: '⚠️', color: 'text-rose-400' },
-  review:      { icon: '⭐', color: 'text-yellow-400' },
-  transaction: { icon: '✅', color: 'text-emerald-400' },
-  trust:       { icon: '🔷', color: 'text-indigo-400' },
-}
-
-function timeAgo(d) {
-  const diff = Date.now() - new Date(d)
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return 'Just now'
-  if (mins < 60) return `${mins}m ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs}h ago`
-  return `${Math.floor(hrs / 24)}d ago`
-}
-
-function ActivityFeed({ events }) {
-  return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-5">
-      <div className="flex items-center gap-2 mb-4">
-        <Icons.pulse className="text-emerald-400" />
-        <p className="text-sm font-bold text-slate-300">Live Activity</p>
-      </div>
-      {!events?.length ? (
-        <p className="text-xs text-slate-500">No recent activity.</p>
-      ) : (
-        <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
-          {events.map((e, i) => {
-            const meta = ACTIVITY_META[e.type] || { icon: '•', color: 'text-slate-400' }
-            return (
-              <div key={i} className="flex items-start gap-3">
-                <span className="text-sm flex-shrink-0">{meta.icon}</span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs text-slate-300 leading-snug">{e.message}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">{timeAgo(e.createdAt)}</p>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
-}
-
-// ── Quick Actions + Export Center ─────────────────────────────────────────────
-
-const QUICK_ACTIONS = [
-  { label: 'Verify Sellers',   to: '/admin/users?verified=false',  icon: Icons.verified, accent: 'indigo' },
-  { label: 'Open Reports',     to: '/admin/reports?status=submitted', icon: Icons.report, accent: 'rose' },
-  { label: 'Manage Listings',  to: '/admin/listings',              icon: Icons.listings, accent: 'sky' },
-  { label: 'Manage Users',     to: '/admin/users',                 icon: Icons.users,    accent: 'emerald' },
-  { label: 'View Transactions',to: '/admin/listings?status=sold',  icon: Icons.deal,     accent: 'amber' },
-  { label: 'View Reviews',     to: '/admin/reviews',                icon: Icons.review,   accent: 'indigo' },
-]
-
-function QuickActions() {
-  const accents = {
-    indigo: 'hover:border-indigo-500/40 hover:bg-indigo-500/5',
-    rose: 'hover:border-rose-500/40 hover:bg-rose-500/5',
-    sky: 'hover:border-sky-500/40 hover:bg-sky-500/5',
-    emerald: 'hover:border-emerald-500/40 hover:bg-emerald-500/5',
-    amber: 'hover:border-amber-500/40 hover:bg-amber-500/5',
-  }
-  return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-5">
-      <p className="text-sm font-bold text-slate-300 mb-4">Quick Actions</p>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-        {QUICK_ACTIONS.map((a) => {
-          const Icon = a.icon
-          return (
-            <Link
-              key={a.label}
-              to={a.to}
-              className={`flex flex-col items-center justify-center gap-2 text-center border border-slate-700/60 rounded-xl py-4 px-2 transition-colors ${accents[a.accent]}`}
-            >
-              <Icon />
-              <span className="text-[11px] font-semibold text-slate-300">{a.label}</span>
-            </Link>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-const EXPORT_TYPES = [
-  { key: 'users', label: 'Users' }, { key: 'listings', label: 'Listings' },
-  { key: 'reports', label: 'Reports' }, { key: 'reviews', label: 'Reviews' },
-  { key: 'transactions', label: 'Transactions' },
-]
-
-function ExportCenter() {
-  const [busy, setBusy] = useState(null)
-  const handleExport = async (type) => {
-    setBusy(type)
-    try { await exportDataAPI(type) } catch { /* silent — network hiccup, user can retry */ }
-    finally { setBusy(null) }
-  }
-  return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-5">
-      <p className="text-sm font-bold text-slate-300 mb-1">Export Center</p>
-      <p className="text-[11px] text-slate-500 mb-4">Download platform data as CSV.</p>
-      <div className="flex flex-wrap gap-2">
-        {EXPORT_TYPES.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => handleExport(t.key)}
-            disabled={busy === t.key}
-            className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border border-slate-700 text-slate-300 hover:border-indigo-500/40 hover:bg-indigo-500/5 transition-colors disabled:opacity-50"
-          >
-            <Icons.download className="w-3.5 h-3.5" />
-            {busy === t.key ? 'Exporting…' : t.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-// ── Tabs ──────────────────────────────────────────────────────────────────────
-
-const TABS = [
-  { key: 'overview',     label: 'Overview' },
+const PAGES = [
+  { key: 'overview',     label: 'Executive summary' },
   { key: 'users',        label: 'Users' },
   { key: 'listings',     label: 'Listings' },
   { key: 'transactions', label: 'Transactions' },
   { key: 'reviews',      label: 'Reviews' },
   { key: 'reports',      label: 'Reports' },
-  { key: 'trust',        label: 'Trust' },
+  { key: 'trust',        label: 'Trust & safety' },
 ]
+
+// Admin-only periods: the analytics API serves up to 730 days, so 1Y still
+// has a full previous year to compare against. (The member page keeps 7–30D.)
+const ADMIN_RANGES = [...DATE_RANGES, { value: 90, label: '90D' }, { value: 365, label: '1Y' }]
+const MAX_API_DAYS = 730
+const CALENDAR_MAX_DAYS = 35
+
+const ic = (Icon) => <Icon className="w-4 h-4" strokeWidth={2} />
+
+// Merge several { date, count } series into one row per day for multi-line charts.
+function mergeSeries(map) {
+  const keys = Object.keys(map)
+  const base = map[keys[0]] || []
+  return base.map((row, i) => {
+    const out = { date: row.date }
+    for (const k of keys) out[k] = map[k]?.[i]?.count ?? 0
+    return out
+  })
+}
+
+// Shown on report pages whose figures have no category dimension.
+const PlatformWideNote = ({ category }) => (
+  <p className="rounded-2xl bg-white/[0.04] px-4 py-2.5 text-xs text-zinc-400">
+    The <span className="text-zinc-200 font-medium">{category}</span> category filter doesn't apply here — user and trust figures are platform-wide.
+  </p>
+)
+
+const Grid = ({ children }) => <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">{children}</div>
+// With the Filters pane open the report column is ~250px narrower, so wide
+// KPI rows (5–6 cards) wait for 2xl before going single-row; titles stay readable.
+const KpiRow = ({ children, cols = 'xl:grid-cols-6' }) => {
+  const paneOpen = useDashboardFilters((s) => s.admin.filterPaneOpen)
+  // Literal class names so Tailwind generates them.
+  const PANE_OPEN = { 'xl:grid-cols-6': '2xl:grid-cols-6', 'xl:grid-cols-5': '2xl:grid-cols-5' }
+  const cls = paneOpen ? (PANE_OPEN[cols] ?? cols) : cols
+  return <div className={`grid grid-cols-2 md:grid-cols-3 ${cls} gap-4`}>{children}</div>
+}
+
+// ── Overview widgets ──────────────────────────────────────────────────────────
+
+const MAP_TABLE_COLUMNS = [
+  { key: 'state', label: 'State' }, { key: 'listings', label: 'Listings', align: 'right' },
+  { key: 'active', label: 'Active', align: 'right' }, { key: 'deals', label: 'Deals', align: 'right' },
+  { key: 'avgPrice', label: 'Avg price', align: 'right' }, { key: 'topCity', label: 'Top city' },
+]
+const FUNNEL_TABLE_COLUMNS = [{ key: 'stage', label: 'Stage' }, { key: 'value', label: 'Listings', align: 'right' }]
+
+function MapVisual({ listings, inCat, className = 'xl:col-span-12' }) {
+  const rows = listings?.charts.byState
+  return (
+    <VisualCard
+      title="Marketplace map"
+      subtitle={`Listings, deals and prices by state · hover for details, click to pin${inCat}`}
+      className={className}
+      table={{ columns: MAP_TABLE_COLUMNS, rows: mapTableRows(rows) }}
+      exportName="listings-by-state"
+    >
+      {(h) => <IndiaTileMap data={rows} colorIndex={0} height={Math.max(h, 420)} />}
+    </VisualCard>
+  )
+}
+
+function DealFunnelVisual({ transactions, inCat, className = 'xl:col-span-4' }) {
+  return (
+    <VisualCard
+      title="Deal funnel"
+      subtitle={`From listing to review · all time${inCat}`}
+      className={className}
+      table={{ columns: FUNNEL_TABLE_COLUMNS, rows: transactions?.charts.funnel || [] }}
+      exportName="deal-funnel"
+    >
+      <FunnelVisual data={transactions?.charts.funnel} colorIndex={1} />
+    </VisualCard>
+  )
+}
+
+function HealthVisual({ health }) {
+  if (!health) return null
+  return (
+    <VisualCard title="Marketplace health" subtitle="Transactions, activity, moderation and trust, blended" className="xl:col-span-4">
+      <GaugeVisual value={health.score} max={100} target={85} label={health.label} format={(v) => `${v}%`} height={170} />
+      <ul className="mt-4 space-y-2">
+        {health.reasons?.map((r) => (
+          <li key={r} className="flex items-start gap-2 text-xs text-zinc-300 leading-relaxed">
+            <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#9887ef] flex-shrink-0" />
+            {r}
+          </li>
+        ))}
+      </ul>
+    </VisualCard>
+  )
+}
+
+function InsightsVisual({ insights }) {
+  return (
+    <VisualCard title="Smart narrative" subtitle="Auto-generated from this period's activity" className="xl:col-span-4">
+      {!insights?.length ? (
+        <p className="text-xs text-zinc-500">Not enough activity yet to generate insights.</p>
+      ) : (
+        <ol className="space-y-3">
+          {insights.map((text, i) => (
+            <li key={i} className="flex items-start gap-3 text-[13px] text-zinc-300 leading-relaxed">
+              <span className="w-6 h-6 rounded-full bg-[#9887ef]/15 text-[#b9adff] flex items-center justify-center flex-shrink-0 text-[11px] font-semibold">{i + 1}</span>
+              {text}
+            </li>
+          ))}
+        </ol>
+      )}
+    </VisualCard>
+  )
+}
+
+const ACTIVITY_LABEL = {
+  moderation: 'Moderation', report: 'Report', review: 'Review', transaction: 'Deal', trust: 'Trust',
+}
+
+function ActivityVisual({ events }) {
+  const rows = (events || []).map((e, i) => ({
+    id: i, type: ACTIVITY_LABEL[e.type] || e.type, message: e.message, when: timeAgo(e.createdAt), createdAt: e.createdAt,
+  }))
+  return (
+    <VisualCard
+      title="Live activity"
+      subtitle="Latest platform events"
+      className="xl:col-span-12"
+      table={{ columns: [{ key: 'type', label: 'Type' }, { key: 'message', label: 'Event' }, { key: 'when', label: 'When' }], rows }}
+      exportName="admin-activity"
+    >
+      {!rows.length ? (
+        <p className="text-xs text-zinc-500">No recent activity.</p>
+      ) : (
+        <ul className="space-y-1 max-h-[300px] overflow-y-auto pr-1 -mx-2">
+          {rows.map((r) => (
+            <li key={r.id} className="flex items-center gap-3 rounded-2xl px-2 py-2 hover:bg-white/[0.03]">
+              <span className="text-[10px] font-semibold px-2 py-1 rounded-full bg-white/[0.06] text-zinc-300 w-[84px] text-center flex-shrink-0">{r.type}</span>
+              <span className="text-xs text-zinc-200 leading-snug flex-1 min-w-0">{r.message}</span>
+              <span className="text-[11px] text-zinc-500 flex-shrink-0">{r.when}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </VisualCard>
+  )
+}
+
+const QUICK_ACTIONS = [
+  { label: 'Verify sellers',  to: '/admin/users?verified=false',     icon: BadgeCheck },
+  { label: 'Open reports',    to: '/admin/reports?status=submitted', icon: Flag },
+  { label: 'Listings',        to: '/admin/listings',                 icon: Package },
+  { label: 'Users',           to: '/admin/users',                    icon: Users },
+]
+
+const EXPORT_TYPES = ['users', 'listings', 'reports', 'reviews', 'transactions']
+
+function ActionsVisual() {
+  const [busy, setBusy] = useState(null)
+  const handleExport = async (type) => {
+    setBusy(type)
+    try { await exportDataAPI(type) } catch { /* network hiccup — the user can retry */ }
+    finally { setBusy(null) }
+  }
+  return (
+    <VisualCard title="Quick actions" className="xl:col-span-4">
+      <div className="grid grid-cols-2 gap-2">
+        {QUICK_ACTIONS.map((a) => (
+          <Link key={a.label} to={a.to} className="group/qa rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] p-3 flex flex-col gap-3 transition-colors">
+            <span className="flex items-center justify-between">
+              <a.icon className="w-4 h-4 text-[#b9adff]" />
+              <ArrowUpRight className="w-3.5 h-3.5 text-zinc-500 group-hover/qa:text-white transition-colors" />
+            </span>
+            <span className="text-xs font-medium text-zinc-200">{a.label}</span>
+          </Link>
+        ))}
+      </div>
+      <p className="text-[11px] text-zinc-500 mt-4 mb-2">Export as CSV</p>
+      <div className="flex flex-wrap gap-1.5">
+        {EXPORT_TYPES.map((type) => (
+          <button
+            key={type}
+            onClick={() => handleExport(type)}
+            disabled={busy === type}
+            className="inline-flex items-center gap-1 text-[11px] font-medium capitalize px-2.5 h-7 rounded-full bg-white/[0.04] border border-white/[0.08] text-zinc-300 hover:bg-white/[0.08] disabled:opacity-50"
+          >
+            <Download className="w-3 h-3" />
+            {busy === type ? 'Exporting…' : type}
+          </button>
+        ))}
+      </div>
+    </VisualCard>
+  )
+}
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 export default function AdminDashboard() {
-  const [tab, setTab] = useState('overview')
+  const filters = useDashboardFilters((s) => s[SCOPE])
+  const setFilter = useDashboardFilters((s) => s.setFilter)
+  const resetFilters = useDashboardFilters((s) => s.resetFilters)
+  const { range, category, page, filterPaneOpen } = filters
+  const set = (k) => (v) => setFilter(SCOPE, k, v)
+  // Cross-highlight: clicking the selected mark again clears it, like Power BI.
+  const toggleCategory = (name) => setFilter(SCOPE, 'category', category === name ? 'all' : name)
+
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const [data, setData] = useState({})
+  const [refreshedAt, setRefreshedAt] = useState(null)
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const [overview, users, listings, transactions, reviews, reports, trust, health, activity, insights] =
-        await Promise.all([
-          getAnalyticsOverviewAPI(), getUserAnalyticsAPI(), getListingAnalyticsAPI(),
-          getTransactionAnalyticsAPI(), getReviewAnalyticsAPI(), getReportAnalyticsAPI(),
-          getTrustAnalyticsAPI(), getMarketplaceHealthAPI(), getActivityFeedAPI(20), getInsightsAPI(),
-        ])
-      setData({ overview, users, listings, transactions, reviews, reports, trust, health, activity: activity.events, insights: insights.insights })
-    } catch (e) {
-      setError(e.message || 'Failed to load analytics')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => { load() }, [load])
-
-  if (error) {
-    return <div className="flex items-center justify-center h-64"><p className="text-sm text-red-400">{error}</p></div>
+  const [reloadKey, setReloadKey] = useState(0)
+  const reload = (isRefresh) => {
+    if (isRefresh) setRefreshing(true)
+    else { setLoading(true); setError('') }
+    setReloadKey((k) => k + 1)
   }
 
+  // Which slicer values the data on screen was fetched for. While a new
+  // request is in flight the old figures stay visible, marked as refreshing.
+  const filterKey = `${range}|${category}`
+
+  useEffect(() => {
+    let cancelled = false
+    const params = {
+      days: Math.min(range * 2, MAX_API_DAYS),
+      category: category === 'all' ? undefined : category,
+    }
+    const load = async () => {
+      try {
+        const [overview, users, listings, transactions, reviews, reports, trust, health, activity, insights] =
+          await Promise.all([
+            getAnalyticsOverviewAPI(params), getUserAnalyticsAPI(params), getListingAnalyticsAPI(params),
+            getTransactionAnalyticsAPI(params), getReviewAnalyticsAPI(params), getReportAnalyticsAPI(params),
+            getTrustAnalyticsAPI(params), getMarketplaceHealthAPI(), getActivityFeedAPI(20), getInsightsAPI(),
+          ])
+        if (cancelled) return
+        setData({ key: `${range}|${category}`, overview, users, listings, transactions, reviews, reports, trust, health, activity: activity.events, insights: insights.insights })
+        setRefreshedAt(new Date())
+        setError('')
+      } catch (e) {
+        if (!cancelled) setError(e?.response?.data?.message || e.message || 'Failed to load analytics')
+      } finally {
+        if (!cancelled) { setLoading(false); setRefreshing(false) }
+      }
+    }
+    load()
+    return () => { cancelled = true }
+  }, [reloadKey, range, category])
+
+  const stale = !!data.key && data.key !== filterKey
   const { overview, users, listings, transactions, reviews, reports, trust, health, activity, insights } = data
 
+  // ── Period-sliced series ──
+  const series = useMemo(() => ({
+    registrations: users?.charts.registrations || [],
+    listingsCreated: listings?.charts.listingsCreatedOverTime || [],
+    completed: transactions?.charts.transactionsOverTime || [],
+    cancelled: transactions?.charts.cancelledOverTime || [],
+    reports: reports?.charts.overTime || [],
+    trust: trust?.charts.trustGrowth || [],
+  }), [users, listings, transactions, reports, trust])
+
+  const sl = (k) => lastDays(series[k], range)
+  const delta = (k) => periodDelta(series[k], range)
+  const rangeLabel = ADMIN_RANGES.find((r) => r.value === range)?.label ?? `${range}D`
+  const deltaLabel = `vs prev ${rangeLabel}`
+  // Suffix for visuals the Category slicer filters (listing-based figures).
+  const catOn = category !== 'all'
+  const inCat = catOn ? ` · ${category}` : ''
+  const todayNote = (item) => (range === 30 && item?.today != null ? `${item.today >= 0 ? '+' : ''}${item.today} today` : undefined)
+
+  const categoryOptions = useMemo(
+    () => (listings?.charts.listingsByCategory || []).map((c) => ({ value: c.name, label: `${c.name} (${c.value})` })),
+    [listings]
+  )
+  const categoryRows = useMemo(() => {
+    const views = new Map((listings?.charts.mostViewedCategories || []).map((c) => [c.name, c.value]))
+    return (listings?.charts.listingsByCategory || []).map((c) => ({
+      name: c.name, listings: c.value, views: views.get(c.name) ?? null,
+      viewsPer: views.has(c.name) && c.value ? Math.round(views.get(c.name) / c.value) : null,
+    }))
+  }, [listings])
+  const selectedCat = category !== 'all' ? categoryRows.find((c) => c.name === category) : null
+
+  const filterList = [
+    { label: 'Period', value: `last ${range} days`, defaultLabel: 'last 30 days', active: range !== 30, onClear: () => set('range')(30) },
+    { label: 'Category', value: category, active: category !== 'all', onClear: () => set('category')('all') },
+  ]
+
   return (
-    <div className="space-y-6 max-w-7xl">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Analytics Dashboard</h1>
-          <p className="text-sm text-slate-400 mt-1">Complete marketplace overview — actionable, real-time insights</p>
+    <PbiThemeContext.Provider value={theme}>
+      <div className="space-y-5 max-w-[1500px]">
+        <ReportHeader
+          title="Marketplace analytics"
+          subtitle="Xchange platform report · live from the analytics service"
+          refreshedAt={refreshedAt}
+          onRefresh={() => reload(true)}
+          refreshing={refreshing || stale}
+          filterPaneOpen={filterPaneOpen}
+          onToggleFilters={() => set('filterPaneOpen')(!filterPaneOpen)}
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <PageTabs tabs={PAGES} active={page} onChange={set('page')} />
+          <SlicerBar>
+            <Slicer label="Period" options={ADMIN_RANGES} value={range} onChange={set('range')} />
+            <DropdownSlicer label="Category" options={categoryOptions} value={category} onChange={set('category')} allLabel="All categories" />
+          </SlicerBar>
+        </div>
+
+        {error && (
+          <div className="rounded-3xl border border-rose-500/30 bg-rose-500/10 px-5 py-4 flex items-center justify-between gap-3">
+            <p className="text-sm text-rose-300">{error}</p>
+            <button onClick={() => reload(false)} className="text-xs font-medium px-4 h-8 rounded-full bg-rose-500/20 text-rose-200 hover:bg-rose-500/30">Try again</button>
+          </div>
+        )}
+
+        <div className="flex flex-col-reverse xl:flex-row gap-4 items-start">
+          <div className="flex-1 min-w-0 w-full space-y-4">
+            {loading ? <ReportSkeleton /> : !error && (
+              <>
+                {/* ══ Executive summary ══ */}
+                {page === 'overview' && overview && (
+                  <>
+                    <KpiRow>
+                      <KpiCard hero label="Total users" value={fmtNum(overview.totalUsers.value)} icon={ic(Users)} color={theme.series[0]}
+                        delta={delta('registrations')} deltaLabel={deltaLabel} footnote={todayNote(overview.totalUsers)} spark={sl('registrations')} />
+                      <KpiCard label="Total listings" value={fmtNum(overview.totalListings.value)} icon={ic(Package)} color={theme.series[1]}
+                        delta={delta('listingsCreated')} deltaLabel={deltaLabel} footnote={todayNote(overview.totalListings)} spark={sl('listingsCreated')} />
+                      <KpiCard label="Deals done" value={fmtNum(overview.successfulTransactions.value)} icon={ic(Handshake)} color={theme.series[2]}
+                        delta={delta('completed')} deltaLabel={deltaLabel} footnote={todayNote(overview.successfulTransactions)} spark={sl('completed')} />
+                      <KpiCard label="Total reviews" value={fmtNum(overview.totalReviews.value)} icon={ic(Star)} color={theme.series[4]}
+                        footnote={overview.totalReviews.today != null ? `${overview.totalReviews.today >= 0 ? '+' : ''}${overview.totalReviews.today} today` : undefined} />
+                      <KpiCard label="Active reports" value={fmtNum(overview.activeReports.value)} icon={ic(Flag)} color={theme.series[5]}
+                        delta={delta('reports')} deltaLabel={deltaLabel} positiveIsGood={false} footnote={todayNote(overview.activeReports)} spark={sl('reports')} />
+                      <KpiCard label="Under review" value={fmtNum(overview.listingsUnderReview.value)} icon={ic(EyeOff)} color={theme.series[3]}
+                        footnote={`${fmtNum(overview.suspendedUsers.value)} suspended users`} />
+                    </KpiRow>
+
+                    {selectedCat && (
+                      <KpiRow cols="xl:grid-cols-4">
+                        <KpiCard label={`${selectedCat.name} · listings`} value={fmtNum(selectedCat.listings)} color={theme.series[0]}
+                          footnote={`${fmtPct((selectedCat.listings / Math.max(1, sumKey(categoryRows, 'listings'))) * 100, 1)} of all listings`} />
+                        <KpiCard label={`${selectedCat.name} · views`} value={selectedCat.views != null ? fmtNum(selectedCat.views) : '—'} color={theme.series[1]}
+                          footnote={selectedCat.views == null ? 'Not in the top-viewed categories' : `${fmtNum(selectedCat.viewsPer)} views per listing`} />
+                      </KpiRow>
+                    )}
+
+                    <Grid>
+                      <VisualCard
+                        title="Platform activity"
+                        subtitle={`Sign-ups, new listings and completed deals · last ${range} days${catOn ? ` · listings & deals in ${category}` : ''}`}
+                        className="xl:col-span-8"
+                        table={{
+                          columns: [{ key: 'date', label: 'Date' }, { key: 'registrations', label: 'Sign-ups', align: 'right' }, { key: 'listings', label: 'New listings', align: 'right' }, { key: 'deals', label: 'Deals', align: 'right' }],
+                          rows: mergeSeries({ registrations: sl('registrations'), listings: sl('listingsCreated'), deals: sl('completed') }),
+                        }}
+                        exportName="platform-activity"
+                      >
+                        {(h) => (
+                          <TrendVisual
+                            height={h}
+                            data={mergeSeries({ registrations: sl('registrations'), listings: sl('listingsCreated'), deals: sl('completed') })}
+                            series={[
+                              { key: 'registrations', name: 'Sign-ups', colorIndex: 0 },
+                              { key: 'listings', name: 'New listings', colorIndex: 1 },
+                              { key: 'deals', name: 'Completed deals', colorIndex: 2 },
+                            ]}
+                          />
+                        )}
+                      </VisualCard>
+                      <HealthVisual health={health} />
+
+                      <MapVisual listings={listings} inCat={inCat} />
+
+                      <VisualCard
+                        title="Listings by category"
+                        subtitle="Click a category to highlight it everywhere"
+                        className="xl:col-span-4"
+                        table={{ columns: [{ key: 'name', label: 'Category' }, { key: 'value', label: 'Listings', align: 'right' }], rows: listings?.charts.listingsByCategory || [] }}
+                      >
+                        <ShareBars data={listings?.charts.listingsByCategory} onSelect={toggleCategory} selected={category} colorIndex={0} />
+                      </VisualCard>
+                      <VisualCard
+                        title="Listing status"
+                        subtitle={catOn ? `Share of ${category} listings` : 'Share of all listings'}
+                        className="xl:col-span-5"
+                        table={{ columns: [{ key: 'name', label: 'Status' }, { key: 'value', label: 'Listings', align: 'right' }], rows: listings?.charts.statusDistribution || [] }}
+                      >
+                        <BlockShare data={listings?.charts.statusDistribution} height={380} />
+                      </VisualCard>
+                      <VisualCard
+                        title="Open reports by priority"
+                        subtitle={catOn ? `Reports on ${category} listings` : undefined}
+                        className="xl:col-span-3"
+                        table={{ columns: [{ key: 'name', label: 'Priority' }, { key: 'value', label: 'Reports', align: 'right' }], rows: reports?.charts.priorityDistribution || [] }}
+                      >
+                        {(h) => <ColumnVisual xKey="name" height={Math.max(h, 360)} data={reports?.charts.priorityDistribution} series={[{ key: 'value', name: 'Reports', colorIndex: 2 }]} />}
+                      </VisualCard>
+
+                      <DealFunnelVisual transactions={transactions} inCat={inCat} />
+                      <InsightsVisual insights={insights} />
+                      <ActionsVisual />
+                      <ActivityVisual events={activity} />
+                    </Grid>
+                  </>
+                )}
+
+                {/* ══ Users ══ */}
+                {page === 'users' && users && (
+                  <>
+                    {catOn && <PlatformWideNote category={category} />}
+                    <KpiRow cols="xl:grid-cols-4">
+                      <KpiCard hero label="New users" value={fmtNum(sumKey(sl('registrations')))} icon={ic(UserPlus)}
+                        delta={delta('registrations')} deltaLabel={deltaLabel} footnote={`${users.cards.newToday} today · last ${range} days`} spark={sl('registrations')} />
+                      <KpiCard label="Buyers" value={fmtNum(users.cards.totalBuyers)} icon={ic(Users)} color={theme.series[0]} />
+                      <KpiCard label="Sellers" value={fmtNum(users.cards.totalSellers)} icon={ic(Store)} color={theme.series[1]}
+                        footnote={`${fmtPct((users.cards.verifiedSellers / Math.max(1, users.cards.totalSellers)) * 100)} verified`} />
+                      <KpiCard label="Active today" value={fmtNum(users.cards.activeToday)} icon={ic(Activity)} color={theme.series[2]}
+                        footnote={`${users.cards.suspended} suspended · ${users.cards.banned} banned`} />
+                    </KpiRow>
+                    <Grid>
+                      <VisualCard title="Registrations" subtitle={`Daily sign-ups · last ${range} days`} className="xl:col-span-8"
+                        table={{ columns: [{ key: 'date', label: 'Date' }, { key: 'count', label: 'Sign-ups', align: 'right' }], rows: sl('registrations') }}>
+                        {(h) => <TrendVisual height={h} data={sl('registrations')} series={[{ key: 'count', name: 'Sign-ups', colorIndex: 0 }]} />}
+                      </VisualCard>
+                      <VisualCard title="Sign-up calendar" subtitle={`Each tile is one day · last ${Math.min(range, CALENDAR_MAX_DAYS)} days`} className="xl:col-span-4">
+                        <ActivityGrid data={sl('registrations').slice(-CALENDAR_MAX_DAYS)} label="sign-ups" />
+                      </VisualCard>
+                      <VisualCard title="When members chat" subtitle={`Messages by weekday and hour (IST) · last ${range} days`} className="xl:col-span-12"
+                        table={{ columns: [{ key: 'day', label: 'Day' }, { key: 'hour', label: 'Hour' }, { key: 'count', label: 'Messages', align: 'right' }], rows: heatmapTableRows(users.charts.activityHeatmap) }}
+                        exportName="chat-activity-heatmap">
+                        <WeekHeatmap data={users.charts.activityHeatmap} colorIndex={1} />
+                      </VisualCard>
+                      <VisualCard title="Buyers vs sellers" className="xl:col-span-4"
+                        table={{ columns: [{ key: 'name', label: 'Role' }, { key: 'value', label: 'Users', align: 'right' }], rows: users.charts.roleRatio }}>
+                        <BlockShare data={users.charts.roleRatio} height={180} />
+                      </VisualCard>
+                      <VisualCard title="Seller verification" className="xl:col-span-4"
+                        table={{ columns: [{ key: 'name', label: 'Status' }, { key: 'value', label: 'Sellers', align: 'right' }], rows: users.charts.verificationDistribution }}>
+                        <DonutVisual data={users.charts.verificationDistribution} centerLabel="Sellers" height={190} />
+                      </VisualCard>
+                      <VisualCard title="Trust tiers" subtitle="Public trust badge across members" className="xl:col-span-4"
+                        table={{ columns: [{ key: 'name', label: 'Tier' }, { key: 'value', label: 'Members', align: 'right' }], rows: users.charts.trustTierDistribution }}>
+                        <BarVisual data={users.charts.trustTierDistribution} colorIndex={0} />
+                      </VisualCard>
+                    </Grid>
+                  </>
+                )}
+
+                {/* ══ Listings ══ */}
+                {page === 'listings' && listings && (
+                  <>
+                    <KpiRow>
+                      <KpiCard hero label="New listings" value={fmtNum(sumKey(sl('listingsCreated')))} icon={ic(Package)}
+                        delta={delta('listingsCreated')} deltaLabel={deltaLabel} footnote={`last ${range} days`} spark={sl('listingsCreated')} />
+                      <KpiCard label="Active" value={fmtNum(listings.cards.active)} color={theme.series[0]} />
+                      <KpiCard label="Sold" value={fmtNum(listings.cards.sold)} color={theme.series[1]} />
+                      <KpiCard label="Under review" value={fmtNum(listings.cards.underReview)} color={theme.series[3]} />
+                      <KpiCard label="Featured" value={fmtNum(listings.cards.featured)} icon={ic(Sparkles)} color={theme.series[4]}
+                        footnote={`${fmtNum(listings.cards.removed)} removed`} />
+                      <KpiCard label="Average price" value={fmtINR(listings.cards.averagePrice)} icon={ic(IndianRupee)} color={theme.series[2]} />
+                    </KpiRow>
+                    <Grid>
+                      <VisualCard title="Listings created" subtitle={`Per day · last ${range} days${inCat}`} className="xl:col-span-8"
+                        table={{ columns: [{ key: 'date', label: 'Date' }, { key: 'count', label: 'Listings', align: 'right' }], rows: sl('listingsCreated') }}>
+                        {(h) => <ColumnVisual height={h} data={sl('listingsCreated')} series={[{ key: 'count', name: 'Listings', colorIndex: 1 }]} />}
+                      </VisualCard>
+                      <VisualCard title="Status split" subtitle={catOn ? category : undefined} className="xl:col-span-4"
+                        table={{ columns: [{ key: 'name', label: 'Status' }, { key: 'value', label: 'Listings', align: 'right' }], rows: listings.charts.statusDistribution }}>
+                        <DonutVisual data={listings.charts.statusDistribution} centerLabel="Listings" height={200} />
+                      </VisualCard>
+                      <VisualCard title="Category share" subtitle="Click to cross-highlight" className="xl:col-span-4">
+                        <ShareBars data={listings.charts.listingsByCategory} onSelect={toggleCategory} selected={category} />
+                      </VisualCard>
+                      <VisualCard title="Category matrix" subtitle="Listings and views per category · click a row" className="xl:col-span-8"
+                        table={{ columns: [{ key: 'name', label: 'Category' }, { key: 'listings', label: 'Listings' }, { key: 'views', label: 'Views' }, { key: 'viewsPer', label: 'Views per listing' }], rows: categoryRows }}>
+                        <MatrixTable
+                          rows={categoryRows}
+                          onRowClick={(r) => toggleCategory(r.name)}
+                          selectedKey={category}
+                          columns={[
+                            { key: 'name', label: 'Category' },
+                            { key: 'listings', label: 'Listings', align: 'right', bar: true, colorIndex: 0, format: fmtNum },
+                            { key: 'views', label: 'Views', align: 'right', bar: true, colorIndex: 1, format: (v) => (v == null ? '—' : fmtNum(v)) },
+                            { key: 'viewsPer', label: 'Views / listing', align: 'right', format: (v) => (v == null ? '—' : fmtNum(v)) },
+                          ]}
+                        />
+                      </VisualCard>
+                      <VisualCard title="Price range by category" subtitle="Lowest, median, average and highest asking price · click to cross-highlight" className="xl:col-span-7"
+                        table={{ columns: [{ key: 'name', label: 'Category' }, { key: 'min', label: 'Lowest', align: 'right' }, { key: 'median', label: 'Median', align: 'right' }, { key: 'avg', label: 'Average', align: 'right' }, { key: 'max', label: 'Highest', align: 'right' }, { key: 'count', label: 'Listings', align: 'right' }], rows: listings.charts.priceByCategory || [] }}
+                        exportName="price-by-category">
+                        <PriceRangeVisual data={listings.charts.priceByCategory} colorIndex={3} onSelect={toggleCategory} selected={category} />
+                      </VisualCard>
+                      <VisualCard title="Listings by state" subtitle={`Top states${inCat}`} className="xl:col-span-5"
+                        table={{ columns: MAP_TABLE_COLUMNS, rows: mapTableRows(listings.charts.byState) }}>
+                        <ShareBars data={mapTableRows(listings.charts.byState).map((r) => ({ name: r.state, value: r.listings }))} colorIndex={0} maxRows={6} />
+                      </VisualCard>
+                    </Grid>
+                  </>
+                )}
+
+                {/* ══ Transactions ══ */}
+                {page === 'transactions' && transactions && (
+                  <>
+                    <KpiRow cols="xl:grid-cols-4">
+                      <KpiCard hero label="Completed deals" value={fmtNum(sumKey(sl('completed')))} icon={ic(Handshake)}
+                        delta={delta('completed')} deltaLabel={deltaLabel} footnote={`${fmtNum(transactions.cards.successful)} all time`} spark={sl('completed')} />
+                      <KpiCard label="Cancelled deals" value={fmtNum(sumKey(sl('cancelled')))} icon={ic(XCircle)} color={theme.series[2]}
+                        delta={delta('cancelled')} deltaLabel={deltaLabel} positiveIsGood={false} footnote={`${fmtNum(transactions.cards.cancelled)} all time`} spark={sl('cancelled')} />
+                      <KpiCard label="Completion rate" value={fmtPct(transactions.cards.completionRate, 1)} icon={ic(Percent)} color={theme.series[1]} footnote="All time" />
+                      <KpiCard label="Avg. time to complete" value={`${transactions.cards.avgCompletionDays}d`} icon={ic(Timer)} color={theme.series[3]} />
+                    </KpiRow>
+                    <Grid>
+                      <VisualCard title="Completed vs cancelled" subtitle={`Per day · last ${range} days${inCat}`} className="xl:col-span-8"
+                        table={{ columns: [{ key: 'date', label: 'Date' }, { key: 'completed', label: 'Completed', align: 'right' }, { key: 'cancelled', label: 'Cancelled', align: 'right' }], rows: mergeSeries({ completed: sl('completed'), cancelled: sl('cancelled') }) }}>
+                        {(h) => (
+                          <ColumnVisual height={h} data={mergeSeries({ completed: sl('completed'), cancelled: sl('cancelled') })}
+                            series={[{ key: 'completed', name: 'Completed', colorIndex: 1 }, { key: 'cancelled', name: 'Cancelled', colorIndex: 2 }]} />
+                        )}
+                      </VisualCard>
+                      <VisualCard title="Completion rate" subtitle={`Target 85%${inCat}`} className="xl:col-span-4">
+                        <GaugeVisual value={transactions.cards.completionRate} max={100} target={85} label="Completed" format={(v) => `${Math.round(v)}%`} colorIndex={1} />
+                        <div className="mt-5">
+                          <BlockShare data={transactions.charts.completionVsCancellation.map((d, i) => ({ ...d, colorIndex: i === 0 ? 1 : 2 }))} height={90} />
+                        </div>
+                      </VisualCard>
+                      <DealFunnelVisual transactions={transactions} inCat={inCat} className="xl:col-span-6" />
+                      <VisualCard title="Deals by state" subtitle={`Completed deals, all time${inCat}`} className="xl:col-span-6"
+                        table={{ columns: MAP_TABLE_COLUMNS, rows: mapTableRows(listings?.charts.byState) }}>
+                        <ShareBars data={mapTableRows(listings?.charts.byState).filter((r) => r.deals > 0).map((r) => ({ name: r.state, value: r.deals }))} colorIndex={1} maxRows={6} />
+                      </VisualCard>
+                    </Grid>
+                  </>
+                )}
+
+                {/* ══ Reviews ══ */}
+                {page === 'reviews' && reviews && (() => {
+                  const dist = reviews.charts.ratingDistribution
+                  const five = dist.find((d) => d.name.startsWith('5'))?.value || 0
+                  const totalR = sumKey(dist, 'value')
+                  return (
+                    <>
+                      <KpiRow cols="xl:grid-cols-4">
+                        <KpiCard hero label="Reviews submitted" value={fmtNum(reviews.cards.submitted)} icon={ic(Star)} />
+                        <KpiCard label="Average rating" value={`${reviews.cards.averageRating} / 5`} color={theme.series[4]} />
+                        <KpiCard label="Five-star share" value={fmtPct(totalR ? (five / totalR) * 100 : 0)} color={theme.series[1]} />
+                        <KpiCard label="Awaiting review" value={fmtNum(reviews.cards.pending)} icon={ic(Clock)} color={theme.series[3]} footnote="Completed deals with no review yet" />
+                      </KpiRow>
+                      <Grid>
+                        <VisualCard title="Rating distribution" subtitle={catOn ? `Reviews on ${category} listings` : undefined} className="xl:col-span-8"
+                          table={{ columns: [{ key: 'name', label: 'Rating' }, { key: 'value', label: 'Reviews', align: 'right' }], rows: dist }}>
+                          {(h) => <ColumnVisual xKey="name" height={h} data={dist} series={[{ key: 'value', name: 'Reviews', colorIndex: 4 }]} />}
+                        </VisualCard>
+                        <VisualCard title="Average rating" subtitle={`Target 4.5${inCat}`} className="xl:col-span-4">
+                          <GaugeVisual value={reviews.cards.averageRating} max={5} target={4.5} label="out of 5" format={(v) => Number(v).toFixed(1)} colorIndex={4} height={190} />
+                        </VisualCard>
+                      </Grid>
+                    </>
+                  )
+                })()}
+
+                {/* ══ Reports ══ */}
+                {page === 'reports' && reports && (() => {
+                  const statusSplit = [
+                    { name: 'Open', value: Math.max(reports.cards.open - reports.cards.underReview, 0) },
+                    { name: 'In review', value: reports.cards.underReview },
+                    { name: 'Resolved', value: reports.cards.resolved },
+                    { name: 'Dismissed', value: reports.cards.dismissed },
+                  ]
+                  return (
+                    <>
+                      <KpiRow cols="xl:grid-cols-5">
+                        <KpiCard hero label="New reports" value={fmtNum(sumKey(sl('reports')))} icon={ic(Flag)}
+                          delta={delta('reports')} deltaLabel={deltaLabel} positiveIsGood={false} footnote={`last ${range} days`} spark={sl('reports')} />
+                        <KpiCard label="Open" value={fmtNum(reports.cards.open)} color={theme.series[2]} />
+                        <KpiCard label="In review" value={fmtNum(reports.cards.underReview)} color={theme.series[3]} />
+                        <KpiCard label="Resolved" value={fmtNum(reports.cards.resolved)} color={theme.series[1]} />
+                        <KpiCard label="Dismissed" value={fmtNum(reports.cards.dismissed)} color={theme.series[4]} footnote={`${fmtNum(reports.cards.total)} all time`} />
+                      </KpiRow>
+                      <Grid>
+                        <VisualCard title="Reports filed" subtitle={`Per day · last ${range} days${catOn ? ` · reports on ${category} listings` : ''}`} className="xl:col-span-8"
+                          table={{ columns: [{ key: 'date', label: 'Date' }, { key: 'count', label: 'Reports', align: 'right' }], rows: sl('reports') }}>
+                          {(h) => <TrendVisual height={h} data={sl('reports')} series={[{ key: 'count', name: 'Reports', colorIndex: 2 }]} />}
+                        </VisualCard>
+                        <VisualCard title="Report pipeline" subtitle={`Where every report sits now${inCat}`} className="xl:col-span-4"
+                          table={{ columns: [{ key: 'name', label: 'Status' }, { key: 'value', label: 'Reports', align: 'right' }], rows: statusSplit }}>
+                          <DonutVisual data={statusSplit.map((d, i) => ({ ...d, colorIndex: [2, 3, 1, 4][i] }))} centerLabel="Reports" height={200} />
+                        </VisualCard>
+                        <VisualCard title="Reasons" subtitle={catOn ? category : undefined} className="xl:col-span-6"
+                          table={{ columns: [{ key: 'name', label: 'Reason' }, { key: 'value', label: 'Reports', align: 'right' }], rows: reports.charts.byReason }}>
+                          <ShareBars data={reports.charts.byReason} colorIndex={2} />
+                        </VisualCard>
+                        <VisualCard title="Priority" subtitle={catOn ? category : undefined} className="xl:col-span-6"
+                          table={{ columns: [{ key: 'name', label: 'Priority' }, { key: 'value', label: 'Reports', align: 'right' }], rows: reports.charts.priorityDistribution }}>
+                          {(h) => <ColumnVisual xKey="name" height={Math.min(h, 260)} data={reports.charts.priorityDistribution} series={[{ key: 'value', name: 'Reports', colorIndex: 2 }]} />}
+                        </VisualCard>
+                      </Grid>
+                    </>
+                  )
+                })()}
+
+                {/* ══ Trust & safety ══ */}
+                {page === 'trust' && trust && (
+                  <>
+                    {catOn && <PlatformWideNote category={category} />}
+                    <KpiRow cols="xl:grid-cols-5">
+                      <KpiCard hero label="Average trust" value={`${trust.cards.averageTrust}`} icon={ic(ShieldCheck)} footnote="Out of 100, all members" />
+                      <KpiCard label="Net trust change" value={`${sumKey(sl('trust'), 'netDelta') >= 0 ? '+' : ''}${fmtNum(Math.round(sumKey(sl('trust'), 'netDelta')))}`} icon={ic(HeartPulse)} color={theme.series[1]}
+                        delta={periodDelta(series.trust, range, 'netDelta')} deltaLabel={deltaLabel} footnote={`last ${range} days`} />
+                      <KpiCard label="Verified members" value={fmtNum(trust.cards.verifiedMembers)} icon={ic(BadgeCheck)} color={theme.series[0]} />
+                      <KpiCard label="Critical cases" value={fmtNum(trust.cards.criticalModerationCases)} icon={ic(ShieldAlert)} color={theme.series[2]}
+                        footnote={`${trust.cards.appealsPending} appeals pending`} />
+                      <KpiCard label="Permanent bans" value={fmtNum(trust.cards.permanentBans)} icon={ic(Ban)} color={theme.series[5]} />
+                    </KpiRow>
+                    <Grid>
+                      <VisualCard title="Trust growth" subtitle={`Net trust score change per day · last ${range} days`} className="xl:col-span-8"
+                        table={{ columns: [{ key: 'date', label: 'Date' }, { key: 'netDelta', label: 'Net change', align: 'right' }], rows: sl('trust') }}>
+                        {(h) => <ColumnVisual height={h} data={sl('trust')} signed series={[{ key: 'netDelta', name: 'Net change' }]} />}
+                      </VisualCard>
+                      <VisualCard title="Average marketplace trust" subtitle="Target 70" className="xl:col-span-4">
+                        <GaugeVisual value={trust.cards.averageTrust} max={100} target={70} label="out of 100" height={190} />
+                      </VisualCard>
+                      <VisualCard title="Trust tiers" className="xl:col-span-6"
+                        table={{ columns: [{ key: 'name', label: 'Tier' }, { key: 'value', label: 'Members', align: 'right' }], rows: trust.charts.trustTierDistribution }}>
+                        <BarVisual data={trust.charts.trustTierDistribution} colorIndex={0} />
+                      </VisualCard>
+                      <VisualCard title="Moderation impact" subtitle="Confirmed actions by severity" className="xl:col-span-6"
+                        table={{ columns: [{ key: 'name', label: 'Severity' }, { key: 'value', label: 'Actions', align: 'right' }], rows: trust.charts.moderationImpact }}>
+                        <ShareBars data={trust.charts.moderationImpact.map((d) => ({ ...d }))} colorIndex={2} />
+                      </VisualCard>
+                    </Grid>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+
+          <FilterPane
+            open={filterPaneOpen}
+            onClose={() => set('filterPaneOpen')(false)}
+            filters={filterList}
+            onReset={() => resetFilters(SCOPE)}
+            note="Period sets the date window for every daily chart and the comparison for deltas. Category filters listing, deal, review and report figures; user and trust figures stay platform-wide."
+          >
+            <div className="pt-1">
+              <p className="text-[11px] text-zinc-500 mb-2">Reports</p>
+              <Link to="/admin/reports" className="flex items-center justify-between text-xs text-zinc-300 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2.5">
+                <span className="inline-flex items-center gap-2"><Gavel className="w-3.5 h-3.5 text-[#b9adff]" /> Moderation queue</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          </FilterPane>
         </div>
       </div>
-
-      {/* Tabs */}
-      <div className="flex items-center gap-1 bg-slate-800/60 border border-slate-700/50 rounded-xl p-1 w-fit overflow-x-auto max-w-full">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              tab === t.key ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {loading ? (
-        <SectionGrid>{Array.from({ length: 8 }).map((_, i) => <SkeletonCard key={i} />)}</SectionGrid>
-      ) : (
-        <>
-          {tab === 'overview' && overview && (
-            <div className="space-y-6">
-              <SectionGrid>
-                <SummaryCard label="Total Users" value={overview.totalUsers.value} today={overview.totalUsers.today} icon={Icons.users} accent="indigo" />
-                <SummaryCard label="Total Listings" value={overview.totalListings.value} today={overview.totalListings.today} icon={Icons.listings} accent="sky" />
-                <SummaryCard label="Successful Transactions" value={overview.successfulTransactions.value} today={overview.successfulTransactions.today} icon={Icons.deal} accent="emerald" />
-                <SummaryCard label="Total Reviews" value={overview.totalReviews.value} today={overview.totalReviews.today} icon={Icons.review} accent="indigo" />
-                <SummaryCard label="Active Reports" value={overview.activeReports.value} today={overview.activeReports.today} icon={Icons.report} accent="rose" />
-                <SummaryCard label="Listings Under Review" value={overview.listingsUnderReview.value} icon={Icons.eye} accent="amber" />
-                <SummaryCard label="Suspended Users" value={overview.suspendedUsers.value} icon={Icons.ban} accent="rose" />
-                <SummaryCard label="Marketplace Health" value={`${overview.marketplaceHealth.value}%`} icon={Icons.spark} accent="emerald" />
-              </SectionGrid>
-
-              <HealthWidget health={health} />
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <InsightsPanel insights={insights} />
-                <ActivityFeed events={activity} />
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <QuickActions />
-                <ExportCenter />
-              </div>
-            </div>
-          )}
-
-          {tab === 'users' && users && (
-            <div className="space-y-6">
-              <SectionGrid>
-                <SummaryCard label="Total Buyers" value={users.cards.totalBuyers} icon={Icons.users} accent="indigo" />
-                <SummaryCard label="Total Sellers" value={users.cards.totalSellers} icon={Icons.store} accent="sky" />
-                <SummaryCard label="Verified Sellers" value={users.cards.verifiedSellers} icon={Icons.verified} accent="emerald" />
-                <SummaryCard label="New Users Today" value={users.cards.newToday} icon={Icons.spark} accent="indigo" />
-                <SummaryCard label="Active Users Today" value={users.cards.activeToday} icon={Icons.bolt} accent="emerald" />
-                <SummaryCard label="Suspended Users" value={users.cards.suspended} icon={Icons.ban} accent="amber" />
-                <SummaryCard label="Banned Users" value={users.cards.banned} icon={Icons.ban} accent="rose" />
-              </SectionGrid>
-              <ChartGrid>
-                <ChartCard title="User Registrations — Last 30 Days">
-                  <AreaTrend data={users.charts.registrations} color="#6366f1" name="Registrations" gradientId="colorReg" />
-                </ChartCard>
-                <ChartCard title="Buyer vs Seller Ratio">
-                  <DonutChart data={users.charts.roleRatio} />
-                </ChartCard>
-                <ChartCard title="Verification Distribution" subtitle="Among registered sellers">
-                  <BarBreakdown data={users.charts.verificationDistribution} colorClass="bg-emerald-500" />
-                </ChartCard>
-                <ChartCard title="Trust Tier Distribution" subtitle="Public trust badge across all members">
-                  <BarBreakdown data={users.charts.trustTierDistribution} colorClass="bg-indigo-500" />
-                </ChartCard>
-              </ChartGrid>
-            </div>
-          )}
-
-          {tab === 'listings' && listings && (
-            <div className="space-y-6">
-              <SectionGrid>
-                <SummaryCard label="Active Listings" value={listings.cards.active} icon={Icons.listings} accent="emerald" />
-                <SummaryCard label="Sold Listings" value={listings.cards.sold} icon={Icons.deal} accent="indigo" />
-                <SummaryCard label="Removed Listings" value={listings.cards.removed} icon={Icons.ban} accent="rose" />
-                <SummaryCard label="Under Review" value={listings.cards.underReview} icon={Icons.eye} accent="amber" />
-                <SummaryCard label="Featured Listings" value={listings.cards.featured} icon={Icons.spark} accent="sky" />
-                <SummaryCard label="Average Price" value={`₹${listings.cards.averagePrice.toLocaleString('en-IN')}`} icon={Icons.deal} accent="indigo" />
-              </SectionGrid>
-              <ChartGrid>
-                <ChartCard title="Listings by Category">
-                  <BarBreakdown data={listings.charts.listingsByCategory} colorClass="bg-sky-500" />
-                </ChartCard>
-                <ChartCard title="Listings Created — Last 30 Days">
-                  <AreaTrend data={listings.charts.listingsCreatedOverTime} color="#818cf8" name="Listings" gradientId="colorListings2" />
-                </ChartCard>
-                <ChartCard title="Listing Status Distribution">
-                  <DonutChart data={listings.charts.statusDistribution} />
-                </ChartCard>
-                <ChartCard title="Top Categories">
-                  <BarBreakdown data={listings.charts.topCategories} colorClass="bg-indigo-500" />
-                </ChartCard>
-                <ChartCard title="Most Viewed Categories" className="lg:col-span-2">
-                  <BarBreakdown data={listings.charts.mostViewedCategories} colorClass="bg-amber-500" emptyText="No views recorded yet" />
-                </ChartCard>
-              </ChartGrid>
-            </div>
-          )}
-
-          {tab === 'transactions' && transactions && (
-            <div className="space-y-6">
-              <SectionGrid>
-                <SummaryCard label="Successful Deals" value={transactions.cards.successful} icon={Icons.deal} accent="emerald" />
-                <SummaryCard label="Cancelled Deals" value={transactions.cards.cancelled} icon={Icons.ban} accent="rose" />
-                <SummaryCard label="Completion Rate" value={`${transactions.cards.completionRate}%`} icon={Icons.spark} accent="indigo" />
-                <SummaryCard label="Avg. Completion Time" value={`${transactions.cards.avgCompletionDays}d`} icon={Icons.clock} accent="sky" />
-              </SectionGrid>
-              <ChartGrid>
-                <ChartCard title="Transactions — Last 30 Days">
-                  <AreaTrend data={transactions.charts.transactionsOverTime} color="#34d399" name="Completed" gradientId="colorTx2" />
-                </ChartCard>
-                <ChartCard title="Completion vs Cancellation">
-                  <DonutChart data={transactions.charts.completionVsCancellation} />
-                </ChartCard>
-              </ChartGrid>
-            </div>
-          )}
-
-          {tab === 'reviews' && reviews && (
-            <div className="space-y-6">
-              <SectionGrid>
-                <SummaryCard label="Reviews Submitted" value={reviews.cards.submitted} icon={Icons.review} accent="indigo" />
-                <SummaryCard label="Average Rating" value={`${reviews.cards.averageRating}/5`} icon={Icons.spark} accent="amber" />
-                <SummaryCard label="Pending Reviews" value={reviews.cards.pending} icon={Icons.clock} accent="sky" />
-              </SectionGrid>
-              <ChartGrid>
-                <ChartCard title="Rating Distribution">
-                  <BarBreakdown data={reviews.charts.ratingDistribution} colorClass="bg-amber-500" />
-                </ChartCard>
-              </ChartGrid>
-            </div>
-          )}
-
-          {tab === 'reports' && reports && (
-            <div className="space-y-6">
-              <SectionGrid>
-                <SummaryCard label="Total Reports" value={reports.cards.total} icon={Icons.report} accent="indigo" />
-                <SummaryCard label="Open Reports" value={reports.cards.open} icon={Icons.eye} accent="amber" />
-                <SummaryCard label="Under Review" value={reports.cards.underReview} icon={Icons.clock} accent="sky" />
-                <SummaryCard label="Resolved" value={reports.cards.resolved} icon={Icons.deal} accent="emerald" />
-                <SummaryCard label="Dismissed" value={reports.cards.dismissed} icon={Icons.ban} accent="rose" />
-              </SectionGrid>
-              <ChartGrid>
-                <ChartCard title="Reports by Reason">
-                  <BarBreakdown data={reports.charts.byReason} colorClass="bg-rose-500" />
-                </ChartCard>
-                <ChartCard title="Reports — Last 30 Days">
-                  <AreaTrend data={reports.charts.overTime} color="#fb7185" name="Reports" gradientId="colorReports2" />
-                </ChartCard>
-                <ChartCard title="Priority Distribution" className="lg:col-span-2">
-                  <BarBreakdown data={reports.charts.priorityDistribution} colorClass="bg-orange-500" />
-                </ChartCard>
-              </ChartGrid>
-            </div>
-          )}
-
-          {tab === 'trust' && trust && (
-            <div className="space-y-6">
-              <SectionGrid>
-                <SummaryCard label="Average Marketplace Trust" value={`${trust.cards.averageTrust}/100`} icon={Icons.spark} accent="indigo" />
-                <SummaryCard label="Verified Members" value={trust.cards.verifiedMembers} icon={Icons.verified} accent="emerald" />
-                <SummaryCard label="Critical Moderation Cases" value={trust.cards.criticalModerationCases} icon={Icons.ban} accent="rose" />
-                <SummaryCard label="Trust Appeals Pending" value={trust.cards.appealsPending} icon={Icons.clock} accent="amber" />
-                <SummaryCard label="Permanent Bans" value={trust.cards.permanentBans} icon={Icons.ban} accent="rose" />
-              </SectionGrid>
-              <ChartGrid>
-                <ChartCard title="Trust Tier Distribution">
-                  <BarBreakdown data={trust.charts.trustTierDistribution} colorClass="bg-indigo-500" />
-                </ChartCard>
-                <ChartCard title="Trust Growth" subtitle="Net trust score change per day, platform-wide">
-                  <SignedBarTrend data={trust.charts.trustGrowth} />
-                </ChartCard>
-                <ChartCard title="Moderation Impact" subtitle="Confirmed moderation actions by severity" className="lg:col-span-2">
-                  <BarBreakdown data={trust.charts.moderationImpact} colorClass="bg-rose-500" />
-                </ChartCard>
-              </ChartGrid>
-            </div>
-          )}
-        </>
-      )}
-    </div>
+    </PbiThemeContext.Provider>
   )
 }

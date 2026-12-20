@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
-import useAdminStore from '../../store/adminAuth.Store'
+import useAdminStore from '../../Store/adminAuth.Store'
 
 const NAV = [
   {

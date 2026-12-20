@@ -9,6 +9,11 @@ const cloudinary = require('../Config/cloudinary')
 const { getRequiredFields } = require('../Config/categoryFields')
 const { recalculateTrust }  = require('../Services/trustEngine')
 const { redactListingsSeller, redactListingSeller } = require('../Utils/publicTrust')
+const { str, searchRegex, escapeRegex } = require('../Utils/queryParams')
+
+// A seller may publish straight away or save paused; sold/removed are only
+// reachable through the transaction and moderation flows.
+const CREATABLE_STATUSES = ['active', 'paused']
 
 // ── Trust-aware quality score (0–100) ─────────────────────────────────────────
 // Used for the "Best Match" sort and the recommended endpoint.
@@ -45,13 +50,11 @@ const uploadToCloudinary = (buffer) =>
 // GET /api/listings?search=&category=&minPrice=&maxPrice=&sortBy=
 exports.getListings = async (req, res, next) => {
   try {
-    const {
-      search   = '',
-      category = 'all',
-      minPrice = '',
-      maxPrice = '',
-      sortBy   = 'latest',
-    } = req.query
+    // Coerced to plain strings: `?search=a&search=b` arrives as an array.
+    const category = str(req.query.category, 'all', 60)
+    const minPrice = str(req.query.minPrice, '', 20)
+    const maxPrice = str(req.query.maxPrice, '', 20)
+    const sortBy   = str(req.query.sortBy, 'latest', 20)
 
     const query = { status: 'active', isHidden: { $ne: true } }
 
@@ -62,8 +65,9 @@ exports.getListings = async (req, res, next) => {
       query['category.id'] = category
     }
 
-    if (search.trim()) {
-      const regex = new RegExp(search.trim(), 'i')
+    // Escaped: the search box is literal text, never a regular expression.
+    const regex = searchRegex(req.query.search)
+    if (regex) {
       query.$or = [
         { title: regex },
         { description: regex },
@@ -147,6 +151,9 @@ exports.createListing = async (req, res, next) => {
     const description = req.body.description || ''
     const condition  = req.body.condition || 'good'
     const status     = req.body.status    || 'active'
+    if (!CREATABLE_STATUSES.includes(status)) {
+      throw new ApiError(400, 'A new listing can only be active or paused')
+    }
     const category   = parse(req.body.category)
     const price      = parse(req.body.price)
     const location   = parse(req.body.location)   || {}
@@ -286,11 +293,18 @@ exports.updateListingStatus = async (req, res, next) => {
     }
 
     listing.status = newStatus
+    listing.pausedBySuspension = false
 
     // When marking as sold, attach buyer if provided
     if (newStatus === 'sold' && buyerId) {
-      if (!mongoose.Types.ObjectId.isValid(buyerId)) {
+      if (typeof buyerId !== 'string' || !mongoose.Types.ObjectId.isValid(buyerId)) {
         throw new ApiError(400, 'Invalid buyerId')
+      }
+      // The seller is a participant of every chat on their listing, so the
+      // chat check below would accept them — selling to yourself would let a
+      // seller confirm both sides and farm completed deals / trust.
+      if (buyerId === String(listing.seller)) {
+        throw new ApiError(400, 'You cannot select yourself as the buyer')
       }
       // Verify buyer actually chatted about this listing
       const chatExists = await Chat.exists({
@@ -379,12 +393,29 @@ exports.confirmTransaction = async (req, res, next) => {
       throw new ApiError(403, 'Only the transaction participants can confirm')
     }
 
-    if (meStr === sellerStr) listing.transaction.sellerConfirmed = true
-    if (meStr === buyerStr)  listing.transaction.buyerConfirmed  = true
+    if (listing.transaction.cancelled) {
+      throw new ApiError(400, 'This transaction was cancelled')
+    }
+
+    // Atomic: set my side, then complete only if both sides are now set and
+    // nobody completed it already. Read-modify-save let two near-simultaneous
+    // confirmations both miss (or both count) the completion.
+    const side = meStr === sellerStr ? 'transaction.sellerConfirmed' : 'transaction.buyerConfirmed'
+    await Listing.updateOne({ _id: listing._id }, { $set: { [side]: true } })
+    const completed = await Listing.findOneAndUpdate(
+      {
+        _id: listing._id,
+        'transaction.sellerConfirmed': true,
+        'transaction.buyerConfirmed':  true,
+        'transaction.completedAt':     null,
+        'transaction.cancelled':       { $ne: true },
+      },
+      { $set: { 'transaction.completedAt': new Date() } },
+      { returnDocument: 'after' }
+    )
 
     // Unlock reviews when both sides confirm
-    if (listing.transaction.sellerConfirmed && listing.transaction.buyerConfirmed) {
-      listing.transaction.completedAt = new Date()
+    if (completed) {
       // Increment completedDeals counter on both participants (non-blocking)
       User.updateOne({ _id: listing.seller },            { $inc: { completedDeals: 1 } }).exec()
       User.updateOne({ _id: listing.transaction.buyer }, { $inc: { completedDeals: 1 } }).exec()
@@ -396,11 +427,10 @@ exports.confirmTransaction = async (req, res, next) => {
       recalculateTrust(listing.transaction.buyer, { trigger: 'transaction_completed' }).catch(() => {})
     }
 
-    await listing.save()
-
+    const fresh = completed ?? await Listing.findById(listing._id)
     res.json({
-      listing,
-      dealCompleted: !!listing.transaction.completedAt,
+      listing: fresh,
+      dealCompleted: !!fresh.transaction.completedAt,
     })
   } catch (err) {
     next(err)
@@ -414,7 +444,7 @@ exports.confirmTransaction = async (req, res, next) => {
 
 exports.cancelTransaction = async (req, res, next) => {
   try {
-    const { reason = '' } = req.body
+    const reason = str(req.body?.reason, '', 500)
     const listing = await Listing.findById(req.params.id)
     if (!listing) throw new ApiError(404, 'Listing not found')
 
@@ -448,7 +478,7 @@ exports.cancelTransaction = async (req, res, next) => {
     listing.transaction.cancelled          = true
     listing.transaction.cancelledAt        = new Date()
     listing.transaction.cancelledBy        = req.user._id
-    listing.transaction.cancellationReason = reason.trim()
+    listing.transaction.cancellationReason = reason
 
     // Paused, not active: the seller must explicitly resume before the listing
     // re-enters the public marketplace. Cancellation ≠ ready to sell immediately.
@@ -517,9 +547,13 @@ exports.getRecommended = async (req, res, next) => {
     }
 
     // Search-term candidates (text match on title)
-    const searchTerms = (user.recentSearches ?? []).slice(0, 3).map((s) => s.query)
+    // Escaped: a saved search like "c++" used to throw "Invalid regular
+    // expression" and break recommendations for that user entirely.
+    const searchTerms = (user.recentSearches ?? []).slice(0, 3)
+      .map((s) => (typeof s?.query === 'string' ? s.query.trim().slice(0, 100) : ''))
+      .filter(Boolean)
     if (searchTerms.length > 0) {
-      const regex  = new RegExp(searchTerms.join('|'), 'i')
+      const regex  = new RegExp(searchTerms.map(escapeRegex).join('|'), 'i')
       const termEx = [...excludeIds, ...pool.map((l) => l._id)]
       const byTerm = await Listing.find({
         _id:      { $nin: termEx },

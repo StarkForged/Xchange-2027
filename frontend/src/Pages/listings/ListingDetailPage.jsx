@@ -1,18 +1,18 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { getListingById } from '../../features/listings/listings.service'
-import SellerReputationCard from '../../components/trust/SellerReputationCard'
-import GhostSellerWarning from '../../components/trust/GhostSellerWarning'
-import SimilarListings from '../../components/listings/SimilarListings'
+import SellerReputationCard from '../../Components/trust/SellerReputationCard'
+import GhostSellerWarning from '../../Components/trust/GhostSellerWarning'
+import SimilarListings from '../../Components/listings/SimilarListings'
 import { trackViewAPI } from '../../api/intelligence.api'
 import { confirmTransactionAPI } from '../../api/listings.api'
 import { createReviewAPI } from '../../api/review.api'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import defaultAvatar from '../../assets/images/default-avatar.jpg'
 import { NO_IMAGE_PLACEHOLDER as defaultImage } from '../../constants/placeholderImage'
-import ModerationStatusCard from '../../components/listings/ModerationStatusCard'
-import KebabMenu from '../../components/ui/KebabMenu'
-import ReportModal from '../../components/reports/ReportModal'
+import ModerationStatusCard from '../../Components/listings/ModerationStatusCard'
+import KebabMenu from '../../Components/ui/KebabMenu'
+import ReportModal from '../../Components/reports/ReportModal'
 
 const formatPrice = (price) =>
   '₹' + (price?.amount?.toLocaleString('en-IN') ?? '0')
@@ -124,7 +124,7 @@ function TransactionBanner({ listingId, transaction, currentUserId, sellerId, on
 
 // ── Leave Review Form ─────────────────────────────────────────────────────────
 
-function LeaveReviewForm({ listingId, revieweeId, onSubmitted }) {
+function LeaveReviewForm({ listingId, onSubmitted }) {
   const [rating,  setRating]  = useState(0)
   const [hover,   setHover]   = useState(0)
   const [comment, setComment] = useState('')

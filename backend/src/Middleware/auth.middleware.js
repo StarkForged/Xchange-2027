@@ -21,6 +21,9 @@ exports.protect = async (req, res, next) => {
     if (!user) {
       throw new ApiError(401, 'Not authorized, user not found')
     }
+    if (user.tokenIssuedBeforePasswordChange(decoded.iat)) {
+      throw new ApiError(401, 'Your password was changed. Please sign in again.')
+    }
 
     if (user.accountStatus === 'suspended') {
       throw new ApiError(403, 'Your account has been suspended. Contact support.')
@@ -56,7 +59,7 @@ exports.attachUserIfPresent = async (req, res, next) => {
       const token = authHeader.split(' ')[1]
       const decoded = jwt.verify(token, process.env.JWT_SECRET)
       const user = await User.findById(decoded.id)
-      if (user) req.user = user
+      if (user && !user.tokenIssuedBeforePasswordChange(decoded.iat)) req.user = user
     }
   } catch {
     // invalid/expired token on a public route — treat as anonymous

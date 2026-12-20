@@ -607,7 +607,71 @@ should never block the transaction/review request itself from succeeding.
 
 ---
 
-## 7. Data Model (what's actually stored)
+## 8. Marketplace Badges & Progressive Reveal (real code)
+
+**File:** `backend/src/Services/trustEngine.js`
+
+```js
+function computeBadgesV2({ user, pillars, displayed, eligibleDealCount, responseScore, listingCount }) {
+  // Marketplace badges are seller-reputation signals — nobody earns any of
+  // them until they've actually posted their first listing, no matter how
+  // verified/trusted their account otherwise looks.
+  if (!listingCount || listingCount < 1) return []
+
+  const ageDays = Math.floor((Date.now() - new Date(user.createdAt)) / DAY_MS)
+  const tier = tierFor(displayed)
+  const earned = []
+  const add = (id, label, description, icon) => earned.push({ id, label, description, icon, earnedAt: new Date() })
+
+  if (eligibleDealCount < 3 || ageDays < 30) {
+    add('new_seller', 'New Seller', 'Less than 3 completed deals or joined within 30 days', 'new_seller')
+  }
+  if (pillars.identity === 20) {
+    add('verified_seller', 'Verified Seller', 'Identity pillar fully verified (20/20)', 'verified_seller')
+  }
+  if (responseScore >= 5) {
+    add('quick_responder', 'Quick Responder', 'Top-band response behaviour', 'quick_responder')
+  }
+  if (['Established Member', 'Highly Trusted', 'Elite Trusted'].includes(tier.label) && eligibleDealCount >= 5) {
+    add('trusted_seller', 'Trusted Seller', 'Established Member+ with 5 or more successful deals', 'trusted_seller')
+  }
+  if (tier.label === 'Elite Trusted' && eligibleDealCount >= 10) {
+    add('top_seller', 'Top Seller', 'Elite Trusted with 10 or more successful deals', 'top_seller')
+  }
+  return earned
+}
+```
+
+**Explanation:** The very first line is a hard gate — `listingCount < 1`
+short-circuits the whole function to an empty array, so a user who has
+never posted a listing can never hold a marketplace badge, however high
+their underlying pillars are. Past that gate, each badge is an independent
+`if` check against the already-computed pillars/tier/deal-count — badges
+are non-exclusive, a user can hold several simultaneously.
+
+Progressive reveal — deciding whether the public even gets to see a real
+badge/number yet:
+
+```js
+function isRevealed(user, eligibleDealCount, eligibleReviewCount) {
+  if (eligibleDealCount >= 1) return true
+  if (eligibleReviewCount >= 3) return true
+  const monthsActive = (Date.now() - new Date(user.createdAt).getTime()) / MONTH_MS
+  return monthsActive >= 3
+}
+```
+
+**Explanation:** Any ONE of three conditions unlocks reveal: a first
+completed deal, three trust-eligible reviews, or three months of account
+age. A brand-new account with none of these still gets a `trust.publicBadge`
+computed internally (always 🟡 Building Trust at that point), but
+`revealed: false` tells the frontend (`SellerReputationCard.jsx`,
+`PublicProfilePage.jsx`) to show a generic "still building trust" message
+instead of treating the badge as a confident signal.
+
+---
+
+## 9. Data Model (what's actually stored)
 
 On `User` (see `backend/src/Models/User.js`):
 
@@ -638,7 +702,7 @@ badges[]                // marketplace badges (existing field, reused from the o
 
 ---
 
-## 8. Design Principles (why it's built this way)
+## 10. Design Principles (why it's built this way)
 
 - **Single source of truth**: every pillar, badge, and tier calculation
   lives in `trustEngine.js` — nothing duplicates this logic anywhere else.

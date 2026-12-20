@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import OtpVerificationStep from './OtpVerificationStep'
 import AuthSuccessScreen from './AuthSuccessScreen'
 import {
@@ -83,7 +83,9 @@ export default function ChangePasswordModal({ onClose, onSuccess }) {
     setSaving(true)
     setSaveError('')
     try {
-      await confirmChangePasswordAPI({ resetToken, newPassword })
+      const data = await confirmChangePasswordAPI({ resetToken, newPassword })
+      // Other sessions are signed out by the password change; keep this one.
+      if (data?.token) useAuthStore.setState({ token: data.token })
       setStep('success')
     } catch {
       setSaveError('Unable to update your password. Please try again.')

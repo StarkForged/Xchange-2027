@@ -25,6 +25,20 @@ exports.registerUser = async (req, res, next) => {
     if (password.length < 6) {
       throw new ApiError(400, 'Password must be at least 6 characters')
     }
+    // bcrypt only uses the first 72 bytes; a longer limit would silently
+    // accept passwords that differ only after that point.
+    if (password.length > 72) {
+      throw new ApiError(400, 'Password must be at most 72 characters')
+    }
+    if (!name.trim() || name.trim().length > 60) {
+      throw new ApiError(400, 'Name must be between 1 and 60 characters')
+    }
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
+      throw new ApiError(400, 'Please provide a valid email')
+    }
+    if (role && !['buyer', 'seller'].includes(role)) {
+      throw new ApiError(400, 'Role must be buyer or seller')
+    }
 
     const result = await authFlow.initiateRegistration({ name, email, password, role })
 
@@ -83,13 +97,15 @@ exports.loginUser = async (req, res, next) => {
       throw new ApiError(401, 'Invalid email or password')
     }
 
-    if (user.role === 'admin') {
-      throw new ApiError(403, 'Please use the Admin Portal.')
-    }
-
+    // Password first: checking the role before it let anyone probe which
+    // emails belong to admins without knowing a password.
     const isMatch = await user.matchPassword(password)
     if (!isMatch) {
       throw new ApiError(401, 'Invalid email or password')
+    }
+
+    if (user.role === 'admin') {
+      throw new ApiError(403, 'Please use the Admin Portal.')
     }
 
     if (user.accountStatus === 'suspended') {

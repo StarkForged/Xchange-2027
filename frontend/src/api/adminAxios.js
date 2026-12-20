@@ -1,5 +1,5 @@
 import axios from 'axios'
-import useAdminStore from '../store/adminAuth.Store'
+import useAdminStore from '../Store/adminAuth.Store'
 
 const adminApi = axios.create({
   baseURL: `${import.meta.env.VITE_API_URL}/api`,

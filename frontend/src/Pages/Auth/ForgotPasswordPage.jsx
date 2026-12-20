@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import AuthShell from '../../components/auth/AuthShell'
-import StepProgress from '../../components/auth/StepProgress'
-import OtpVerificationStep from '../../components/auth/OtpVerificationStep'
-import AuthSuccessScreen from '../../components/auth/AuthSuccessScreen'
+import AuthShell from '../../Components/auth/AuthShell'
+import StepProgress from '../../Components/auth/StepProgress'
+import OtpVerificationStep from '../../Components/auth/OtpVerificationStep'
+import AuthSuccessScreen from '../../Components/auth/AuthSuccessScreen'
 import {
   forgotPasswordAPI,
   verifyForgotPasswordOtpAPI,

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import ListingCard from '../../components/listings/ListingCard'
+import ListingCard from '../../Components/listings/ListingCard'
 import { getListings } from '../../features/listings/listings.service'
 import { addSearchAPI, getSearchesAPI, clearSearchesAPI } from '../../api/intelligence.api'
-import useAuthStore from '../../store/auth.Store'
+import useAuthStore from '../../Store/auth.Store'
 import { categories } from '../../mock/categories'
 
 const inputCls =
@@ -46,14 +46,17 @@ export default function ListingsPage() {
       .catch(() => {})
   }, [isAuthenticated])
 
-  // Sync state when URL params change (e.g. navigation from category links)
-  useEffect(() => {
+  // Sync state when URL params change (e.g. navigation from category links).
+  // Done during render (not in an effect) to avoid an extra cascading render.
+  const [syncedParams, setSyncedParams] = useState(searchParams)
+  if (syncedParams !== searchParams) {
     const q   = searchParams.get('q')   || ''
     const cat = searchParams.get('cat') || 'all'
+    setSyncedParams(searchParams)
     setSearch(q)
     setDebouncedSearch(q)
     setCategory(cat)
-  }, [searchParams])
+  }
 
   // Debounce search — 400ms delay before triggering API call
   useEffect(() => {

@@ -9,7 +9,7 @@ import {
   featureListingAPI,
 } from '../../../api/admin.api'
 import { categories } from '../../../mock/categories'
-import ActionMenu from '../../../components/ui/ActionMenu'
+import ActionMenu from '../../../Components/ui/ActionMenu'
 import { HideListingModal, RemoveListingModal, FeatureListingModal } from './ModerationModals'
 
 const formatPrice = (p) => p?.amount != null ? `₹${p.amount.toLocaleString('en-IN')}` : '—'
@@ -253,6 +253,8 @@ export default function ListingsPage() {
     }
   }, [page, search, statusFilter, categoryFilter, minPrice, maxPrice, reportedOnly, verifiedOnly, sortBy])
 
+  // Fetch on mount: load() is a data fetch (also reused for refresh), not derived state.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load() }, [load])
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3500) }

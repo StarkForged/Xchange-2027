@@ -2,6 +2,7 @@ const mongoose = require('mongoose')
 const Report   = require('../Models/Report')
 const User     = require('../Models/User')
 const ApiError = require('../Utils/ApiError')
+const { str, searchRegex, intParam } = require('../Utils/queryParams')
 const {
   emitReportUnderReview,
   emitMoreEvidenceRequested,
@@ -35,14 +36,14 @@ async function applyOutcomeStats(report, { falseReport = false, credit = false }
 exports.getAdminReports = async (req, res, next) => {
   try {
     const {
-      page = 1,
-      limit = 20,
       reportType = '',
       status = '',
       priority = '',
       reason = '',
-      search = '',
     } = req.query
+    const page   = intParam(req.query.page, 1, { max: 100000 })
+    const limit  = intParam(req.query.limit, 20, { max: 100 })
+    const search = str(req.query.search, '', 100)
 
     const query = {}
     if (reportType) query.reportType = reportType
@@ -52,7 +53,7 @@ exports.getAdminReports = async (req, res, next) => {
 
     if (search.trim()) {
       const term = search.trim()
-      const regex = new RegExp(term, 'i')
+      const regex = searchRegex(term)
       const orClauses = [{ referenceNumber: regex }]
       if (mongoose.Types.ObjectId.isValid(term)) {
         orClauses.push({ _id: term }, { listing: term }, { reportedUser: term })
@@ -153,6 +154,17 @@ exports.getAdminReportById = async (req, res, next) => {
   }
 }
 
+// Atomically moves an open report to a closed status. Returns false if it was
+// already closed — two admins (or a double-click) closing the same report used
+// to apply the reporter/reported-user stats twice.
+async function claimClose(reportId, status) {
+  const r = await Report.updateOne(
+    { _id: reportId, status: { $nin: ['resolved', 'dismissed'] } },
+    { $set: { status } }
+  )
+  return r.modifiedCount === 1
+}
+
 // ── PATCH /api/admin/reports/:id/review ───────────────────────────────────────
 
 exports.markUnderReview = async (req, res, next) => {
@@ -179,13 +191,13 @@ exports.markUnderReview = async (req, res, next) => {
 
 exports.requestMoreEvidence = async (req, res, next) => {
   try {
-    const { note = '' } = req.body
+    const note = str(req.body?.note, '', 1000)
     const report = await Report.findById(req.params.id)
     if (!report) throw new ApiError(404, 'Report not found')
     if (!OPEN_STATUSES.includes(report.status)) throw new ApiError(400, 'Report is already closed')
 
     report.status = 'waiting_for_evidence'
-    report.timeline.push({ action: 'evidence_requested', by: req.user._id, note: note.trim(), at: new Date() })
+    report.timeline.push({ action: 'evidence_requested', by: req.user._id, note, at: new Date() })
     await report.save()
 
     emitMoreEvidenceRequested({ reportId: report._id, referenceNumber: report.referenceNumber, note })
@@ -200,19 +212,21 @@ exports.requestMoreEvidence = async (req, res, next) => {
 
 exports.resolveReport = async (req, res, next) => {
   try {
-    const { resolution = '', falseReport = false } = req.body
-    if (!resolution.trim()) throw new ApiError(400, 'A resolution summary is required')
+    const resolution = str(req.body?.resolution, '', 2000)
+    // Strict: `!!"false"` is true, so a string flag used to brand reports false.
+    const falseReport = req.body?.falseReport === true || req.body?.falseReport === 'true'
+    if (!resolution) throw new ApiError(400, 'A resolution summary is required')
 
     const report = await Report.findById(req.params.id)
     if (!report) throw new ApiError(404, 'Report not found')
-    if (['resolved', 'dismissed'].includes(report.status)) throw new ApiError(400, 'Report is already closed')
+    if (!(await claimClose(report._id, 'resolved'))) throw new ApiError(400, 'Report is already closed')
 
     report.status = 'resolved'
-    report.resolution = resolution.trim()
+    report.resolution = resolution
     report.resolvedBy = req.user._id
     report.resolvedAt = new Date()
     report.falseReport = !!falseReport
-    report.timeline.push({ action: 'action_taken', by: req.user._id, note: resolution.trim(), at: new Date() })
+    report.timeline.push({ action: 'action_taken', by: req.user._id, note: resolution, at: new Date() })
     report.timeline.push({ action: 'closed', by: req.user._id, at: new Date() })
     await report.save()
 
@@ -230,16 +244,16 @@ exports.resolveReport = async (req, res, next) => {
 
 exports.dismissReport = async (req, res, next) => {
   try {
-    const { resolution = '' } = req.body
+    const resolution = str(req.body?.resolution, '', 2000)
     const report = await Report.findById(req.params.id)
     if (!report) throw new ApiError(404, 'Report not found')
-    if (['resolved', 'dismissed'].includes(report.status)) throw new ApiError(400, 'Report is already closed')
+    if (!(await claimClose(report._id, 'dismissed'))) throw new ApiError(400, 'Report is already closed')
 
     report.status = 'dismissed'
-    report.resolution = resolution.trim()
+    report.resolution = resolution
     report.resolvedBy = req.user._id
     report.resolvedAt = new Date()
-    report.timeline.push({ action: 'closed', by: req.user._id, note: resolution.trim() || 'Dismissed', at: new Date() })
+    report.timeline.push({ action: 'closed', by: req.user._id, note: resolution || 'Dismissed', at: new Date() })
     await report.save()
 
     await applyOutcomeStats(report, { falseReport: false, credit: false })
@@ -257,15 +271,18 @@ exports.dismissReport = async (req, res, next) => {
 exports.markAsDuplicate = async (req, res, next) => {
   try {
     const { duplicateOfId } = req.body
-    if (!duplicateOfId || !mongoose.Types.ObjectId.isValid(duplicateOfId)) {
+    if (typeof duplicateOfId !== 'string' || !mongoose.Types.ObjectId.isValid(duplicateOfId)) {
       throw new ApiError(400, 'A valid duplicateOfId is required')
+    }
+    if (duplicateOfId === String(req.params.id)) {
+      throw new ApiError(400, 'A report cannot be a duplicate of itself')
     }
     const original = await Report.findById(duplicateOfId).select('referenceNumber').lean()
     if (!original) throw new ApiError(404, 'Original report not found')
 
     const report = await Report.findById(req.params.id)
     if (!report) throw new ApiError(404, 'Report not found')
-    if (['resolved', 'dismissed'].includes(report.status)) throw new ApiError(400, 'Report is already closed')
+    if (!(await claimClose(report._id, 'dismissed'))) throw new ApiError(400, 'Report is already closed')
 
     report.duplicateOf = original._id
     report.status = 'dismissed'

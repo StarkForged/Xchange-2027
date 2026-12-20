@@ -118,8 +118,23 @@ exports.getProfile = async (req, res, next) => {
 exports.updateProfile = async (req, res, next) => {
   try {
     const { name, bio, phone, location, profileImage, password } = req.body
+    if (!password || typeof password !== 'string') throw new ApiError(400, 'Password is required to save changes')
 
-    if (!password) throw new ApiError(400, 'Password is required to save changes')
+    // Every field is optional text; a non-string used to crash `.trim()` (500)
+    // and unbounded lengths let one profile bloat every page that shows it.
+    const LIMITS = { name: 60, bio: 500, phone: 20, location: 100, profileImage: 2048 }
+    for (const [key, value] of Object.entries({ name, bio, phone, location, profileImage })) {
+      if (value === undefined || value === null) continue
+      if (typeof value !== 'string') throw new ApiError(400, `${key} must be text`)
+      if (value.trim().length > LIMITS[key]) throw new ApiError(400, `${key} must be at most ${LIMITS[key]} characters`)
+    }
+    if (phone?.trim() && !/^\+?[0-9\s().-]{7,20}$/.test(phone.trim())) {
+      throw new ApiError(400, 'Please enter a valid phone number')
+    }
+    // Rendered as <img src>; only real image URLs (or an upload's data URL).
+    if (profileImage?.trim() && !/^(https?:\/\/|data:image\/)/i.test(profileImage.trim())) {
+      throw new ApiError(400, 'Profile image must be an http(s) URL')
+    }
 
     // Fetch with password field (select: false by default)
     const user = await User.findById(req.user._id).select('+password')
@@ -130,10 +145,16 @@ exports.updateProfile = async (req, res, next) => {
 
     // Apply profile field updates
     if (name?.trim())               user.name         = name.trim()
-    if (bio      !== undefined)     user.bio          = bio.trim()
-    if (phone    !== undefined)     user.phone        = phone.trim()
-    if (location !== undefined)     user.location     = location.trim()
-    if (profileImage !== undefined) user.profileImage = profileImage
+    if (typeof bio      === 'string') user.bio      = bio.trim()
+    if (typeof location === 'string') user.location = location.trim()
+    if (typeof phone    === 'string') {
+      const nextPhone = phone.trim()
+      // A new number is unverified until verified again — otherwise one
+      // verification could be carried over to any number.
+      if (nextPhone !== (user.phone || '')) user.phoneVerified = false
+      user.phone = nextPhone
+    }
+    if (typeof profileImage === 'string') user.profileImage = profileImage.trim()
 
     // Always persist profile fields immediately — do not rely on trust
     // recalculation's conditional save.
@@ -328,17 +349,21 @@ exports.toggleSavedListing = async (req, res, next) => {
       (id) => id.toString() === listingId
     )
 
+    // The counter moves only when the user's list actually changed, so a
+    // double-click (two requests in flight) can't count a save twice.
     if (alreadySaved) {
-      await User.updateOne({ _id: req.user._id }, { $pull: { savedListings: listing._id } })
-      if (listing.favoritesCount > 0) {
-        await Listing.updateOne({ _id: listingId }, { $inc: { favoritesCount: -1 } })
+      const r = await User.updateOne({ _id: req.user._id }, { $pull: { savedListings: listing._id } })
+      if (r.modifiedCount) {
+        await Listing.updateOne({ _id: listingId, favoritesCount: { $gt: 0 } }, { $inc: { favoritesCount: -1 } })
       }
     } else {
-      await User.updateOne(
+      const r = await User.updateOne(
         { _id: req.user._id },
         { $addToSet: { savedListings: listing._id } }
       )
-      await Listing.updateOne({ _id: listingId }, { $inc: { favoritesCount: 1 } })
+      if (r.modifiedCount) {
+        await Listing.updateOne({ _id: listingId }, { $inc: { favoritesCount: 1 } })
+      }
     }
 
     const updated = await User.findById(req.user._id).select('savedListings')
@@ -419,7 +444,7 @@ exports.getRecentlyViewed = async (req, res, next) => {
 
 exports.addSearch = async (req, res, next) => {
   try {
-    const raw = req.body?.query?.trim()
+    const raw = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 100) : ''
     if (!raw || raw.length < 2) return res.json({ ok: true })
 
     const query = raw.toLowerCase()

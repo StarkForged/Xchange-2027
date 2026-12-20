@@ -5,7 +5,7 @@ const {
   verifyRegisterOtp,
   loginUser,
 } = require('../Controllers/auth.controller')
-const { otpRequestLimiter, otpVerifyLimiter } = require('../Middleware/otpRateLimit.middleware')
+const { otpRequestLimiter, otpVerifyLimiter, loginLimiter, resetLimiter } = require('../Middleware/otpRateLimit.middleware')
 
 const router = express.Router()
 
@@ -15,6 +15,6 @@ router.post('/register',                otpRequestLimiter, registerUser)
 router.post('/register/resend-otp',      otpRequestLimiter, resendRegisterOtp)
 router.post('/register/verify-otp',      otpVerifyLimiter,  verifyRegisterOtp)
 
-router.post('/login', loginUser)
+router.post('/login',                   loginLimiter, loginUser)
 
 module.exports = router
